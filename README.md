@@ -127,8 +127,17 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Tests use temporary directories and local Git repositories only; they
-never touch the network.
+The default test suite uses temporary directories and local Git repositories
+only; it never touches the network. On top of it, ignored network smoke
+tests use the published repository as its own Git input and can be run
+explicitly:
+
+```bash
+cargo test --test network_smoke -- --ignored
+```
+
+Continuous integration runs both: the offline gate on every push and pull
+request, and the network smoke tests in a separate job.
 
 ## License
 
