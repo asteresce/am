@@ -30,7 +30,7 @@ use crate::commands::{self, Options};
 #[command(
     name = "am",
     version,
-    about = "Manage pinned inputs reconciled into exact project-relative outputs"
+    about = "Asset Manager: manage pinned inputs reconciled into exact project-relative outputs"
 )]
 pub struct Cli {
     #[command(subcommand)]

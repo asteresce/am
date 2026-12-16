@@ -1,4 +1,4 @@
-# am
+# am — Asset Manager
 
 `am` manages pinned filesystem and Git inputs and reconciles them into exact
 project-relative output paths. It supports verbatim copies, optional Markdown

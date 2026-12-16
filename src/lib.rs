@@ -1,5 +1,5 @@
-//! `am` manages pinned filesystem and Git inputs and reconciles them into
-//! exact project-relative output paths.
+//! `am` — *Asset Manager* — manages pinned filesystem and Git inputs and
+//! reconciles them into exact project-relative output paths.
 //!
 //! It supports verbatim copies, optional Markdown frontmatter patches, and
 //! JSON merge patches. The configuration model lives in [`config`], the
