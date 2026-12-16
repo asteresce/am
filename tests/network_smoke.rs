@@ -157,8 +157,8 @@ fn remote_https_round_trip() {
     };
     let Some(url) = https_url(&origin) else {
         eprintln!(
-            "skipped: origin is not a GitHub SSH remote \
-             (or is already HTTPS, covered by the ref round trip)"
+            "skipped: no anonymous HTTPS form can be derived from this origin \
+             (an HTTPS origin is already covered by the ref round trip)"
         );
         return;
     };
