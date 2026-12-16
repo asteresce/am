@@ -20,4 +20,5 @@ pub mod lock;
 pub mod manifest;
 pub mod patch;
 pub mod paths;
+pub mod ui;
 pub mod validate;

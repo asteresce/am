@@ -94,6 +94,10 @@ pub fn run(cli: Cli) -> anyhow::Result<i32> {
         Command::Init => cwd.clone(),
         _ => commands::find_root(&cwd)?,
     };
-    let options = Options { root, cache_root };
+    let options = Options {
+        root,
+        cache_root,
+        palette: crate::ui::Palette::stdout(),
+    };
     commands::execute(cli.command, &options)
 }

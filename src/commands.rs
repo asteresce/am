@@ -15,6 +15,7 @@ use crate::engine::{self, Prepared};
 use crate::input::{self, Exclusions, git, local};
 use crate::lock::{LockFile, LockedInput};
 use crate::manifest;
+use crate::ui;
 
 /// Runtime options shared by every command.
 pub struct Options {
@@ -22,6 +23,8 @@ pub struct Options {
     pub root: PathBuf,
     /// Git repository cache root.
     pub cache_root: PathBuf,
+    /// Color decision for standard output.
+    pub palette: ui::Palette,
 }
 
 /// Find the project root: the nearest ancestor of `start` containing
@@ -236,13 +239,7 @@ fn ls(options: &Options, target: Option<&str>) -> Result<i32> {
     let config = load_config(root)?;
     match target {
         None => {
-            if config.outputs.is_empty() {
-                println!("(no outputs configured)");
-            }
-            for (name, output) in config.outputs.iter() {
-                let path = output.path.as_deref().unwrap_or("(entire input)");
-                println!("{name}\t{}\t{path}\t{}", output.from, output.to);
-            }
+            print!("{}", ui::render_outputs(&config, &options.palette));
             Ok(0)
         }
         Some(spec) => {
@@ -258,7 +255,10 @@ fn ls(options: &Options, target: Option<&str>) -> Result<i32> {
             let mut snapshots = BTreeMap::new();
             let snapshot = prepared.snapshot(input_name, &mut snapshots)?;
             let selection = snapshot.select(sub)?;
-            print_children(&selection.files, sub);
+            print!(
+                "{}",
+                ui::render_children(&selection.files, sub, &options.palette)
+            );
             Ok(0)
         }
     }
@@ -285,13 +285,17 @@ fn show(options: &Options, rendered: bool, output_name: &str) -> Result<i32> {
             .with_context(|| format!("output `{output_name}`"))?;
         if planned.is_file_output {
             let file = &planned.files[0];
+            // Content bytes are sacred: never decorated.
             std::io::stdout()
                 .write_all(&file.content)
                 .context("failed to write to stdout")?;
         } else {
-            for file in &planned.files {
-                println!("{}\t{}B", file.dest, file.content.len());
-            }
+            let rows: Vec<(String, usize, bool)> = planned
+                .files
+                .iter()
+                .map(|file| (file.dest.clone(), file.content.len(), file.executable))
+                .collect();
+            print!("{}", ui::render_listing(&rows, &options.palette));
         }
         return Ok(0);
     }
@@ -307,11 +311,15 @@ fn show(options: &Options, rendered: bool, output_name: &str) -> Result<i32> {
             .values()
             .next()
             .expect("a file selection has exactly one file");
+        // Content bytes are sacred: never decorated.
         std::io::stdout()
             .write_all(&file.bytes)
             .context("failed to write to stdout")?;
     } else {
-        print_children(&selection.files, output.path.as_deref());
+        print!(
+            "{}",
+            ui::render_children(&selection.files, output.path.as_deref(), &options.palette)
+        );
     }
     Ok(0)
 }
@@ -323,7 +331,7 @@ fn validate(options: &Options) -> Result<i32> {
     let config = load_config(root)?;
     manifest::load(root)?; // parse errors surface here
     if config.inputs.is_empty() {
-        println!("configuration is valid; no inputs configured");
+        println!("configuration valid · no inputs configured");
         return Ok(0);
     }
     let lock = LockFile::load(root)?
@@ -341,7 +349,7 @@ fn validate(options: &Options) -> Result<i32> {
             .with_context(|| format!("input `{name}` cannot be materialized offline"))?;
     }
     println!(
-        "configuration is valid; {} input(s) fresh, {} output(s) configured",
+        "configuration valid · {} input(s) fresh · {} output(s)",
         config.inputs.len(),
         config.outputs.len()
     );
@@ -356,7 +364,7 @@ fn check(options: &Options) -> Result<i32> {
     let plan = engine::build_plan(&prepared, &mut snapshots)?;
     let manifest = manifest::load(root)?;
     let report = engine::diff(root, &prepared.config, &plan, manifest.as_ref())?;
-    print_check(&report);
+    print!("{}", ui::render_check(&report, &options.palette));
     Ok(if report.is_clean() { 0 } else { 1 })
 }
 
@@ -365,47 +373,64 @@ fn status(options: &Options) -> Result<i32> {
     let root = &options.root;
     let config = load_config(root)?;
     let lock = LockFile::load(root)?;
-    match &lock {
-        None => println!("lock: missing (run `am update`)"),
+    let lock_view = match &lock {
+        None => ui::LockView::Missing,
         Some(lock) => match lock.staleness(&config) {
-            None => println!("lock: fresh ({} input(s))", lock.inputs.len()),
-            Some(problem) => println!("lock: stale ({problem})"),
+            None => ui::LockView::Fresh(lock.inputs.len()),
+            Some(problem) => ui::LockView::Stale(problem),
         },
-    }
-    match manifest::load(root)? {
-        Some(manifest) => println!("manifest: present ({} output(s))", manifest.len()),
-        None => println!("manifest: missing"),
-    }
-
-    if lock.as_ref().is_some_and(|lock| lock.is_fresh(&config))
-        && let Ok(prepared) = Prepared::new(root, &options.cache_root)
-    {
-        let mut snapshots = BTreeMap::new();
-        match engine::build_plan(&prepared, &mut snapshots).and_then(|plan| {
-            let manifest = manifest::load(root)?;
-            engine::diff(root, &prepared.config, &plan, manifest.as_ref())
-        }) {
-            Ok(report) => {
-                let mut clean = 0;
-                let mut pending = 0;
-                for output in &report.outputs {
-                    let output_clean = output
-                        .files
-                        .iter()
-                        .all(|file| file.action == engine::Action::Clean);
-                    if output_clean && !output.files.is_empty() {
-                        clean += 1;
-                    } else {
-                        pending += 1;
+    };
+    let manifest_count = manifest::load(root)?.map(|manifest| manifest.len());
+    let outputs_view = match &lock_view {
+        ui::LockView::Fresh(_) => {
+            match Prepared::new(root, &options.cache_root).and_then(|prepared| {
+                let mut snapshots = BTreeMap::new();
+                let plan = engine::build_plan(&prepared, &mut snapshots)?;
+                let manifest = manifest::load(root)?;
+                engine::diff(root, &prepared.config, &plan, manifest.as_ref())
+            }) {
+                Ok(report) => {
+                    let mut clean = 0;
+                    let mut pending = 0;
+                    let mut conflicts = 0;
+                    for output in &report.outputs {
+                        if output
+                            .files
+                            .iter()
+                            .any(|file| matches!(file.action, engine::Action::Conflict { .. }))
+                        {
+                            conflicts += 1;
+                        } else if !output.files.is_empty()
+                            && output
+                                .files
+                                .iter()
+                                .all(|file| file.action == engine::Action::Clean)
+                        {
+                            clean += 1;
+                        } else {
+                            pending += 1;
+                        }
+                    }
+                    ui::OutputsView::Counts {
+                        clean,
+                        pending,
+                        conflicts,
+                        orphans: report.orphans.len(),
+                        json: report.json.len(),
                     }
                 }
-                println!("outputs: {clean} up to date, {pending} with pending changes");
-                println!("orphans: {}", report.orphans.len());
-                println!("json: {} pending change(s)", report.json.len());
+                Err(err) => ui::OutputsView::Unknown(format!("{err:#}")),
             }
-            Err(err) => println!("outputs: unavailable ({err:#})"),
         }
-    }
+        _ => ui::OutputsView::Unknown("lock is not fresh — run `am update`".into()),
+    };
+    let data = ui::StatusData {
+        root: root.clone(),
+        lock: lock_view,
+        manifest: manifest_count,
+        outputs: outputs_view,
+    };
+    print!("{}", ui::render_status(&data, &options.palette));
     Ok(0)
 }
 
@@ -439,114 +464,13 @@ fn sync(options: &Options, force: bool) -> Result<i32> {
     let plan = engine::build_plan(&prepared, &mut snapshots)?;
     let manifest = manifest::load(root)?;
     let report = engine::diff(root, &prepared.config, &plan, manifest.as_ref())?;
-    engine::execute_sync(root, &plan, &report, force)?;
+
+    let conflicts = report.conflicts();
+    if !conflicts.is_empty() && !force {
+        bail!("{}", ui::render_conflicts(&conflicts));
+    }
+
+    let summary = engine::execute_sync(root, &plan, &report, force)?;
+    print!("{}", ui::render_sync_summary(&summary, &options.palette));
     Ok(0)
-}
-
-/// Print the immediate children of a selection, marking directories.
-fn print_children(files: &BTreeMap<String, crate::input::SnapshotFile>, prefix: Option<&str>) {
-    let prefix = prefix
-        .map(|prefix| format!("{prefix}/"))
-        .unwrap_or_default();
-    let mut children: BTreeMap<String, bool> = BTreeMap::new();
-    for key in files.keys() {
-        let Some(rest) = key.strip_prefix(&prefix) else {
-            continue;
-        };
-        match rest.split_once('/') {
-            Some((first, _)) => {
-                children.insert(first.to_string(), true);
-            }
-            None => {
-                children.entry(rest.to_string()).or_insert(false);
-            }
-        }
-    }
-    if children.is_empty() {
-        println!("(empty)");
-        return;
-    }
-    for (name, is_dir) in children {
-        if is_dir {
-            println!("d {name}/");
-        } else {
-            let size = files[&format!("{prefix}{name}")].bytes.len();
-            println!("f {name}\t{size}B");
-        }
-    }
-}
-
-/// Print a `check` report.
-fn print_check(report: &engine::Report) {
-    for output in &report.outputs {
-        let mut clean = 0;
-        let mut writes = 0;
-        let mut removes = 0;
-        let mut conflicts = 0;
-        let mut adopts = 0;
-        for file in &output.files {
-            match &file.action {
-                engine::Action::Clean => clean += 1,
-                engine::Action::Adopt => adopts += 1,
-                engine::Action::Write { .. } => writes += 1,
-                engine::Action::Remove { .. } => removes += 1,
-                engine::Action::Conflict { .. } => conflicts += 1,
-            }
-        }
-        let mut parts = vec![format!("{clean} clean")];
-        if adopts > 0 {
-            parts.push(format!("{adopts} to record in the manifest"));
-        }
-        if writes > 0 {
-            parts.push(format!("{writes} to update"));
-        }
-        if removes > 0 {
-            parts.push(format!("{removes} to remove"));
-        }
-        if conflicts > 0 {
-            parts.push(format!("{conflicts} conflict(s)"));
-        }
-        println!(
-            "output `{}` ({}): {}",
-            output.name,
-            output.to,
-            parts.join(", ")
-        );
-        for file in &output.files {
-            if let engine::Action::Conflict { reason } = &file.action {
-                println!("  conflict at `{}`: {reason}", file.dest);
-            }
-        }
-    }
-    for orphan in &report.orphans {
-        let removes = orphan
-            .files
-            .iter()
-            .filter(|file| matches!(file.action, engine::Action::Remove { .. }))
-            .count();
-        let conflicts = orphan
-            .files
-            .iter()
-            .filter(|file| matches!(file.action, engine::Action::Conflict { .. }))
-            .count();
-        let mut parts = vec![format!("{removes} to delete")];
-        if conflicts > 0 {
-            parts.push(format!("{conflicts} conflict(s)"));
-        }
-        println!(
-            "orphan `{}` at `{}`: {}",
-            orphan.name,
-            orphan.path,
-            parts.join(", ")
-        );
-    }
-    for pending in &report.json {
-        let verb = if pending.created { "create" } else { "update" };
-        println!("json `{}`: pending {verb}", pending.file);
-    }
-    if report.is_clean() {
-        println!("summary: everything up to date");
-    } else {
-        println!("summary: pending changes (run `am sync`)");
-    }
 }

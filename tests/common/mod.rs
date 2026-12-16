@@ -93,6 +93,7 @@ impl Fixture {
             &Options {
                 root: self.root.clone(),
                 cache_root: self.cache.clone(),
+                palette: am::ui::Palette::plain(),
             },
         )
     }

@@ -352,6 +352,8 @@ pub struct OutputReport {
     pub name: String,
     /// Project-relative destination root.
     pub to: String,
+    /// Whether the output owns a single file.
+    pub is_file_output: bool,
     /// Per-file findings.
     pub files: Vec<FileReport>,
 }
@@ -570,6 +572,7 @@ pub fn diff(
         report.outputs.push(OutputReport {
             name: output.name.clone(),
             to: output.to.clone(),
+            is_file_output: output.is_file_output,
             files,
         });
     }
@@ -638,22 +641,23 @@ fn orphan_of_old_path(root: &Path, name: &str, entry: &ManifestOutput) -> Result
     })
 }
 
+/// What one `sync` changed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SyncSummary {
+    /// Managed files written.
+    pub written: usize,
+    /// Files removed: extras and orphans.
+    pub removed: usize,
+    /// JSON patch targets rewritten.
+    pub json_changed: usize,
+}
+
 /// Execute a report: write planned content, remove extras and orphans,
 /// apply JSON patches, and rewrite the manifest.
-pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> Result<()> {
-    let conflicts = report.conflicts();
-    if !conflicts.is_empty() && !force {
-        let list = conflicts
-            .iter()
-            .map(|(dest, reason)| format!("  {dest}: {reason}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        bail!(
-            "refusing to overwrite hand edits without --force:\n{list}\n\
-             resolve the conflicts or run `am sync --force`"
-        );
-    }
-
+///
+/// Conflicts must already have been resolved by the caller or forced;
+/// conflict actions write or remove according to `force`.
+pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> Result<SyncSummary> {
     let mut written = 0usize;
     let mut removed = 0usize;
 
@@ -741,12 +745,9 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
         .collect();
     manifest::save(root, &manifest)?;
 
-    let summary = if written + removed + json_changed == 0 {
-        "everything up to date".to_string()
-    } else {
-        format!("wrote {written} file(s), removed {removed}, applied {json_changed} JSON change(s)")
-    };
-    println!("{summary}");
-
-    Ok(())
+    Ok(SyncSummary {
+        written,
+        removed,
+        json_changed,
+    })
 }

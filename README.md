@@ -40,6 +40,11 @@ am sync [--force]
   without `--force`.
 - `am render --out DIR` writes the rendered tree (Markdown patches
   included, JSON patches excluded) without touching the project.
+- Reports use an aligned, state-keyword format (`CONFLICT`, `PENDING`,
+  `REMOVE`, `JSON`, `CLEAN`), colored on interactive terminals and always
+  plain when piped. `NO_COLOR`, `CLICOLOR`, and `CLICOLOR_FORCE` are
+  honored. `am show` content bytes are never decorated, so piping them
+  reproduces the file exactly.
 - Only `update` and `fetch` may access the network.
 
 ## Configuration

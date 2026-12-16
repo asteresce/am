@@ -6,7 +6,11 @@ fn main() {
     match run(cli) {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("error: {error:#}");
+            let palette = am::ui::Palette::stderr();
+            eprintln!(
+                "{} {error:#}",
+                palette.paint(am::ui::Style::BoldRed, "error:")
+            );
             std::process::exit(1);
         }
     }

@@ -72,7 +72,11 @@ impl Guard {
     pub fn acquire(key: &str, identity: &str) -> Result<Guard> {
         let file = open(&guard_path(key, identity))?;
         if file.try_lock().is_err() {
-            eprintln!("waiting for another `am` process holding the `{key}` guard …");
+            let note = format!("waiting for another `am` process holding the `{key}` guard …");
+            eprintln!(
+                "{}",
+                crate::ui::Palette::stderr().paint(crate::ui::Style::Dim, &note)
+            );
             file.lock().context("failed to acquire the guard")?;
         }
         Ok(Guard { _file: file })
