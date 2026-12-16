@@ -55,7 +55,7 @@ am sync [--force]
   },
   "inputs": {
     "project": { "type": "local", "path": "." },
-    "upstream": { "type": "git", "url": "https://example.invalid/project.git", "ref": "main" }
+    "upstream": { "type": "git", "url": "https://example.com/project.git", "ref": "main" }
   },
   "outputs": {
     "guide": {
