@@ -1,7 +1,11 @@
 //! Network smoke tests against the published repository.
 //!
-//! These are ignored by default so the normal suite stays offline, as the
-//! plan requires. Run them explicitly:
+//! The Git input URL is resolved from this checkout's `origin` remote
+//! rather than hardcoded, so forks smoke-test themselves and each
+//! environment exercises its own transport: SSH where that is how the
+//! repository was cloned, HTTPS on CI runners. These tests are ignored by
+//! default to keep the normal suite offline, as the plan requires. Run
+//! them explicitly:
 //!
 //! ```text
 //! cargo test --test network_smoke -- --ignored
@@ -12,17 +16,29 @@ mod common;
 use am::cli::Command;
 use common::{Fixture, drop_cache};
 
-/// The published repository, used as its own input.
-const URL: &str = "https://github.com/asteresce/am";
+/// Resolve the published repository from the `origin` remote of this
+/// checkout, `None` when there is none (for example a source tarball).
+fn origin_url() -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let url = String::from_utf8(output.stdout).ok()?.trim().to_string();
+    (!url.is_empty()).then_some(url)
+}
 
-fn self_config(ref_or_rev: &str) -> String {
+fn self_config(url: &str, ref_or_rev: &str) -> String {
     format!(
         r#"{{
   "version": 1,
   "inputs": {{
     "self": {{
       "type": "git",
-      "url": "{URL}",
+      "url": "{url}",
       {ref_or_rev}
     }}
   }},
@@ -36,14 +52,18 @@ fn self_config(ref_or_rev: &str) -> String {
 
 #[test]
 #[ignore = "exercises the network against the published repository"]
-fn github_input_via_ref_round_trip() {
+fn remote_input_via_ref_round_trip() {
+    let Some(url) = origin_url() else {
+        eprintln!("skipped: this checkout has no `origin` remote");
+        return;
+    };
     let fixture = Fixture::new();
-    fixture.config(&self_config(r#""ref": "main""#));
+    fixture.config(&self_config(&url, r#""ref": "main""#));
 
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(Command::Validate);
 
-    // The lock resolved a real commit and tree identity from GitHub.
+    // The lock resolved a real commit and tree identity over the network.
     let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
     let input = &lock["inputs"]["self"];
     assert!(input["rev"].as_str().unwrap().len() >= 40);
@@ -69,17 +89,21 @@ fn github_input_via_ref_round_trip() {
 
 #[test]
 #[ignore = "exercises the network against the published repository"]
-fn github_rev_pin_fetches_by_commit_hash() {
+fn remote_rev_pin_fetches_by_commit_hash() {
+    let Some(url) = origin_url() else {
+        eprintln!("skipped: this checkout has no `origin` remote");
+        return;
+    };
     let fixture = Fixture::new();
 
     // Resolve `main` once, then re-pin the configuration to that commit.
-    fixture.config(&self_config(r#""ref": "main""#));
+    fixture.config(&self_config(&url, r#""ref": "main""#));
     fixture.expect_ok(common::update(None));
     let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
     let rev = lock["inputs"]["self"]["rev"].as_str().unwrap().to_string();
 
     // Re-pinning changes the input identity, so the old lock is stale.
-    fixture.config(&self_config(&format!(r#""rev": "{rev}""#)));
+    fixture.config(&self_config(&url, &format!(r#""rev": "{rev}""#)));
     let error = fixture.expect_err(common::fetch(None));
     assert!(
         error.contains("stale lock"),
@@ -87,8 +111,8 @@ fn github_rev_pin_fetches_by_commit_hash() {
     );
 
     // With an empty cache, update must acquire the exact commit by hash
-    // from GitHub: this is the raw-SHA shallow-fetch path.
-    drop_cache(&fixture, URL);
+    // over the network: this is the raw-SHA shallow-fetch path.
+    drop_cache(&fixture, &url);
     fixture.expect_ok(common::update(None));
     let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
     assert_eq!(lock["inputs"]["self"]["rev"].as_str().unwrap(), rev);
@@ -99,7 +123,7 @@ fn github_rev_pin_fetches_by_commit_hash() {
 
     // fetch re-acquires the locked commit into an emptied cache and
     // verifies the tree identity, all without touching state files.
-    drop_cache(&fixture, URL);
+    drop_cache(&fixture, &url);
     let lock_before = fixture.read("am.lock").unwrap();
     fixture.expect_ok(common::fetch(None));
     assert_eq!(fixture.read("am.lock").unwrap(), lock_before);
@@ -111,9 +135,13 @@ fn github_rev_pin_fetches_by_commit_hash() {
 
 #[test]
 #[ignore = "exercises the network against the published repository"]
-fn github_input_rejects_missing_refs() {
+fn remote_input_rejects_missing_refs() {
+    let Some(url) = origin_url() else {
+        eprintln!("skipped: this checkout has no `origin` remote");
+        return;
+    };
     let fixture = Fixture::new();
-    fixture.config(&self_config(r#""ref": "this-ref-does-not-exist""#));
+    fixture.config(&self_config(&url, r#""ref": "this-ref-does-not-exist""#));
 
     let error = fixture.expect_err(common::update(None));
     assert!(

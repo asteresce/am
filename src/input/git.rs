@@ -55,9 +55,15 @@ fn git(git_dir: Option<&Path>, args: &[&str]) -> Result<Output> {
     if let Some(git_dir) = git_dir {
         command.arg("--git-dir").arg(git_dir);
     }
+    // Network commands must fail loudly instead of waiting on terminal
+    // prompts: SSH runs in batch mode unless the caller brings their own
+    // command.
+    let ssh_command =
+        std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -oBatchMode=yes".to_string());
     let output = command
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", ssh_command)
         .output()
         .with_context(|| "failed to run `git`")?;
     Ok(output)

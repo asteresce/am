@@ -136,6 +136,11 @@ explicitly:
 cargo test --test network_smoke -- --ignored
 ```
 
+The smoke tests resolve their input URL from the checkout's `origin`
+remote, so forks test themselves and each environment exercises its own
+transport: SSH where the repository was cloned over SSH, HTTPS on CI
+runners. They are skipped when the checkout has no `origin` remote.
+
 Continuous integration runs both: the offline gate on every push and pull
 request, and the network smoke tests in a separate job.
 
