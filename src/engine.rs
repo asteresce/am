@@ -4,10 +4,14 @@
 //! [`Plan`]: the exact desired bytes of every owned output file, with
 //! Markdown patches applied. Comparing the plan against the manifest and
 //! the working tree yields a [`Report`] of clean files, pending writes,
-//! hand-edit conflicts, extras, orphans, and pending JSON changes.
-//! `check` renders the report read-only; `sync` executes it and rewrites
-//! `am.manifest`. JSON patches are applied to project-owned targets
-//! outside the manifest.
+//! hand-edit conflicts, upstream removals, locally added files, orphans,
+//! and pending JSON changes. `check` renders the report read-only; `sync`
+//! executes it and rewrites `am.manifest`. JSON patches are applied to
+//! project-owned targets outside the manifest.
+//!
+//! Every path below the project root follows the symlink policy in
+//! [`crate::fsx`]: no read, write, or removal ever follows a symlinked
+//! component below the project root.
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::Value;
@@ -327,9 +331,13 @@ pub enum Action {
     Adopt,
     /// Write the planned content.
     Write { reason: &'static str },
-    /// Remove the file: an extra inside a managed directory output, or a
-    /// file of an orphaned output.
+    /// Remove the file: one removed upstream but still recorded in the
+    /// manifest, or a file of an orphaned output.
     Remove { reason: &'static str },
+    /// A file inside a managed directory output that neither the plan
+    /// nor the manifest owns. A normal `sync` keeps it; only `--force`
+    /// removes it.
+    Local { reason: &'static str },
     /// The working tree was hand-edited relative to the manifest.
     Conflict { reason: String },
 }
@@ -378,6 +386,10 @@ pub struct JsonReport {
     pub created: bool,
     /// The merged content that `sync` will write.
     pub merged: Value,
+    /// Short deterministic phrases describing every value the merge
+    /// changes, such as `mode: "loose" -> "strict"` or `list += 1`,
+    /// making local overwrites visible before they happen.
+    pub changes: Vec<String>,
 }
 
 /// The difference between the plan, the manifest, and the working tree.
@@ -392,12 +404,16 @@ pub struct Report {
 }
 
 impl Report {
-    /// Whether the project exactly matches the plan.
+    /// Whether a normal `sync` has nothing left to do. Locally added
+    /// files do not count: `sync` keeps them, so they are reported but
+    /// never gate the exit code.
     pub fn is_clean(&self) -> bool {
-        self.outputs
-            .iter()
-            .all(|output| output.files.iter().all(|file| file.action == Action::Clean))
-            && self.orphans.is_empty()
+        self.outputs.iter().all(|output| {
+            output
+                .files
+                .iter()
+                .all(|file| matches!(file.action, Action::Clean | Action::Local { .. }))
+        }) && self.orphans.is_empty()
             && self.json.is_empty()
     }
 
@@ -415,6 +431,18 @@ impl Report {
             }
         }
         conflicts
+    }
+
+    /// Locally added files inside managed directory outputs, as
+    /// `(destination, reason)` pairs.
+    pub fn locals(&self) -> Vec<(String, &'static str)> {
+        let mut locals = Vec::new();
+        for file in self.outputs.iter().flat_map(|output| output.files.iter()) {
+            if let Action::Local { reason } = &file.action {
+                locals.push((file.dest.clone(), *reason));
+            }
+        }
+        locals
     }
 }
 
@@ -463,7 +491,12 @@ fn classify_planned(want: &str, manifest_hash: Option<&str>, disk_hash: Option<&
 }
 
 /// Hash of a file on disk, `None` when it does not exist.
+///
+/// Reading follows the symlink policy: no component of the
+/// project-relative destination may be a symlink, so discovery can
+/// never reach outside the project tree.
 fn disk_hash(root: &Path, dest: &str) -> Result<Option<String>> {
+    fsx::refuse_symlinks(root, dest, "managed file", true)?;
     Ok(fsx::read_optional(&root.join(dest))?
         .as_deref()
         .map(hash::content_id))
@@ -471,7 +504,13 @@ fn disk_hash(root: &Path, dest: &str) -> Result<Option<String>> {
 
 /// Walk the files that currently exist under a project-relative
 /// directory destination.
+///
+/// The destination root must be a real directory below the project
+/// root, and discovery never follows directory symlinks: a symlink or
+/// special file inside a managed directory fails loudly instead of
+/// becoming a traversal target.
 fn walk_dest(root: &Path, to: &str) -> Result<Vec<String>> {
+    fsx::refuse_symlinks(root, to, "output destination", true)?;
     let dir = root.join(to);
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -487,9 +526,22 @@ fn walk_dest_inner(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = format!("{prefix}/{name}");
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("failed to inspect `{}`", path.display()))?;
+        ensure!(
+            !file_type.is_symlink(),
+            "symlink `{rel}` found inside a managed directory output; \
+             refusing to follow it — remove the link or reconfigure the output"
+        );
+        if file_type.is_dir() {
             walk_dest_inner(&path, &rel, found)?;
-        } else if path.is_file() {
+        } else {
+            ensure!(
+                file_type.is_file(),
+                "special file `{rel}` found inside a managed directory output; \
+                 refusing to manage it"
+            );
             found.push(rel);
         }
     }
@@ -539,7 +591,10 @@ pub fn diff(
         }
 
         // Files inside a managed directory output that the plan does not
-        // own are extras and will be removed.
+        // own split into two categories: files the manifest still records
+        // were removed upstream and are removed by a normal `sync`, while
+        // files absent from both the manifest and the plan are locally
+        // added and are kept unless the caller forces cleanup.
         if !output.is_file_output {
             let planned_dests: BTreeMap<&str, ()> = output
                 .files
@@ -547,15 +602,29 @@ pub fn diff(
                 .map(|file| (file.dest.as_str(), ()))
                 .collect();
             for dest in walk_dest(root, &output.to)? {
-                if !planned_dests.contains_key(dest.as_str()) {
-                    files.push(FileReport {
-                        dest: dest.clone(),
-                        planned: None,
-                        action: Action::Remove {
-                            reason: "extra file inside a managed directory output",
-                        },
-                    });
+                if planned_dests.contains_key(dest.as_str()) {
+                    continue;
                 }
+                let action = match manifest_files.get(dest.as_str()).copied() {
+                    Some(manifest_hash) => match disk_hash(root, &dest)?.as_deref() {
+                        Some(disk) if disk == manifest_hash => Action::Remove {
+                            reason: "removed upstream",
+                        },
+                        Some(_) => Action::Conflict {
+                            reason: "managed file was hand-edited before its source removed it"
+                                .into(),
+                        },
+                        None => continue,
+                    },
+                    None => Action::Local {
+                        reason: "locally added inside a managed directory output",
+                    },
+                };
+                files.push(FileReport {
+                    dest: dest.clone(),
+                    planned: None,
+                    action,
+                });
             }
         }
 
@@ -589,6 +658,7 @@ pub fn diff(
 
     // Pending JSON changes.
     for (file, chunks) in json_targets(config) {
+        fsx::refuse_symlinks(root, &file, "JSON patch target", true)?;
         let existing = match fsx::read_optional(&root.join(&file))? {
             Some(bytes) => Some(serde_json::from_slice::<Value>(&bytes).with_context(|| {
                 format!(
@@ -600,11 +670,17 @@ pub fn diff(
         };
         let created = existing.is_none();
         let merged = json_patch::apply_chunks(existing.clone(), &chunks)?;
-        if merged != existing.unwrap_or(Value::Null) {
+        if merged != existing.clone().unwrap_or(Value::Null) {
+            let changes = if created {
+                Vec::new()
+            } else {
+                json_patch::describe_changes(existing.as_ref(), &merged)
+            };
             report.json.push(JsonReport {
                 file,
                 created,
                 merged,
+                changes,
             });
         }
     }
@@ -646,20 +722,28 @@ fn orphan_of_old_path(root: &Path, name: &str, entry: &ManifestOutput) -> Result
 pub struct SyncSummary {
     /// Managed files written.
     pub written: usize,
-    /// Files removed: extras and orphans.
+    /// Files removed: upstream removals, extras, orphans, and locally
+    /// added files when `--force` is set.
     pub removed: usize,
+    /// Locally added files kept because `--force` was not set.
+    pub kept: usize,
     /// JSON patch targets rewritten.
     pub json_changed: usize,
 }
 
-/// Execute a report: write planned content, remove extras and orphans,
-/// apply JSON patches, and rewrite the manifest.
+/// Execute a report: write planned content, remove upstream removals
+/// and orphans, keep locally added files unless forced, apply JSON
+/// patches, and rewrite the manifest.
 ///
 /// Conflicts must already have been resolved by the caller or forced;
-/// conflict actions write or remove according to `force`.
+/// conflict actions write or remove according to `force`. Every
+/// mutation follows the symlink policy in [`crate::fsx`], and the
+/// manifest is only rewritten after output mutations complete, so an
+/// interrupted run leaves a state that `check` can still describe.
 pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> Result<SyncSummary> {
     let mut written = 0usize;
     let mut removed = 0usize;
+    let mut kept = 0usize;
 
     for output_report in &report.outputs {
         for file in &output_report.files {
@@ -669,27 +753,38 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
                         .planned
                         .as_ref()
                         .expect("a write always has planned content");
-                    fsx::write_atomic(
-                        &root.join(&planned.dest),
+                    fsx::write_atomic_under(
+                        root,
+                        &planned.dest,
+                        "managed file",
                         &planned.content,
                         planned.executable,
                     )?;
                     written += 1;
                 }
                 Action::Remove { .. } => {
-                    fsx::remove_file_and_prune(&root.join(&file.dest), root)?;
+                    fsx::remove_under(root, &file.dest, "managed file")?;
                     removed += 1;
+                }
+                Action::Local { .. } if force => {
+                    fsx::remove_under(root, &file.dest, "locally added file")?;
+                    removed += 1;
+                }
+                Action::Local { .. } => {
+                    kept += 1;
                 }
                 Action::Conflict { .. } if force => {
                     if let Some(planned) = &file.planned {
-                        fsx::write_atomic(
-                            &root.join(&planned.dest),
+                        fsx::write_atomic_under(
+                            root,
+                            &planned.dest,
+                            "managed file",
                             &planned.content,
                             planned.executable,
                         )?;
                         written += 1;
                     } else {
-                        fsx::remove_file_and_prune(&root.join(&file.dest), root)?;
+                        fsx::remove_under(root, &file.dest, "managed file")?;
                         removed += 1;
                     }
                 }
@@ -702,14 +797,18 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
         for file in &orphan.files {
             match &file.action {
                 Action::Remove { .. } => {
-                    fsx::remove_file_and_prune(&root.join(&file.dest), root)?;
+                    fsx::remove_under(root, &file.dest, "orphaned file")?;
                     removed += 1;
                 }
                 Action::Conflict { .. } if force => {
-                    fsx::remove_file_and_prune(&root.join(&file.dest), root)?;
+                    fsx::remove_under(root, &file.dest, "orphaned file")?;
                     removed += 1;
                 }
-                Action::Conflict { .. } | Action::Adopt | Action::Clean | Action::Write { .. } => {}
+                Action::Conflict { .. }
+                | Action::Adopt
+                | Action::Clean
+                | Action::Write { .. }
+                | Action::Local { .. } => {}
             }
         }
     }
@@ -718,8 +817,10 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
     for pending in &report.json {
         let body = serde_json::to_string_pretty(&pending.merged)
             .with_context(|| format!("failed to serialize `{}`", pending.file))?;
-        fsx::write_atomic(
-            &root.join(&pending.file),
+        fsx::write_atomic_under(
+            root,
+            &pending.file,
+            "JSON patch target",
             format!("{body}\n").as_bytes(),
             false,
         )?;
@@ -748,6 +849,7 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
     Ok(SyncSummary {
         written,
         removed,
+        kept,
         json_changed,
     })
 }

@@ -103,10 +103,20 @@ fn walk(
     Ok(())
 }
 
-/// Whether a file carries any executable bit.
+/// Whether a file carries any executable bit. Non-Unix platforms have
+/// no executable bits; files there are recorded as non-executable, and
+/// the Unix-only permission API never compiles.
 fn is_executable(path: &Path) -> Result<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let metadata = std::fs::metadata(path)
-        .with_context(|| format!("failed to inspect `{}`", path.display()))?;
-    Ok(metadata.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let metadata = std::fs::metadata(path)
+            .with_context(|| format!("failed to inspect `{}`", path.display()))?;
+        Ok(metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(false)
+    }
 }

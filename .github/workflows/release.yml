@@ -1,0 +1,83 @@
+name: release
+
+# Publishes GitHub releases for v* tags: source archives (automatic),
+# Linux and macOS binaries, SHA-256 checksums, and installation notes.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: pack
+        run: |
+          dir="am-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir "$dir"
+          cp "target/${{ matrix.target }}/release/am" "$dir/"
+          tar czf "$dir.tar.gz" "$dir"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: am-*.tar.gz
+
+  publish:
+    name: publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: checksum
+        run: |
+          cd dist
+          sha256sum am-*.tar.gz > SHA256SUMS.txt
+      - name: release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/am-*.tar.gz
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            Download the archive for your platform, verify it against
+            `SHA256SUMS.txt`, and put `am` on your `PATH`:
+
+            ```bash
+            tar xzf am-${GITHUB_REF_NAME}-<target>.tar.gz
+            sudo install -m 755 "am-${GITHUB_REF_NAME}-<target>/am" /usr/local/bin/am
+            am --version
+            ```
+
+            Supported platforms: Linux (x86_64, aarch64) and macOS
+            (x86_64, aarch64). Alternatively, build from source:
+
+            ```bash
+            cargo install --locked --git https://github.com/asteresce/am --tag ${GITHUB_REF_NAME}
+            ```

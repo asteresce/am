@@ -83,7 +83,13 @@ fn init(options: &Options) -> Result<i32> {
   "outputs": {}
 }
 "#;
-    crate::fsx::write_atomic(&path, template.as_bytes(), false)?;
+    crate::fsx::write_atomic_under(
+        &options.root,
+        CONFIG_FILE,
+        "configuration",
+        template.as_bytes(),
+        false,
+    )?;
     println!("created `{}`", path.display());
     Ok(0)
 }
@@ -394,21 +400,27 @@ fn status(options: &Options) -> Result<i32> {
                     let mut pending = 0;
                     let mut conflicts = 0;
                     for output in &report.outputs {
-                        if output
+                        let has_conflict = output
                             .files
                             .iter()
-                            .any(|file| matches!(file.action, engine::Action::Conflict { .. }))
-                        {
+                            .any(|file| matches!(file.action, engine::Action::Conflict { .. }));
+                        // Pending means `sync` still has work: writes, adoptions,
+                        // or upstream removals. Locally added files are kept,
+                        // so they never mark an output pending.
+                        let has_work = output.files.iter().any(|file| {
+                            matches!(
+                                file.action,
+                                engine::Action::Write { .. }
+                                    | engine::Action::Adopt
+                                    | engine::Action::Remove { .. }
+                            )
+                        });
+                        if has_conflict {
                             conflicts += 1;
-                        } else if !output.files.is_empty()
-                            && output
-                                .files
-                                .iter()
-                                .all(|file| file.action == engine::Action::Clean)
-                        {
-                            clean += 1;
-                        } else {
+                        } else if has_work {
                             pending += 1;
+                        } else {
+                            clean += 1;
                         }
                     }
                     ui::OutputsView::Counts {
@@ -417,6 +429,7 @@ fn status(options: &Options) -> Result<i32> {
                         conflicts,
                         orphans: report.orphans.len(),
                         json: report.json.len(),
+                        local: report.locals().len(),
                     }
                 }
                 Err(err) => ui::OutputsView::Unknown(format!("{err:#}")),
@@ -436,7 +449,9 @@ fn status(options: &Options) -> Result<i32> {
 
 /// `am render --out DIR`: write the rendered tree without touching the
 /// project. JSON patches are excluded because they merge into
-/// project-owned files rather than owned outputs.
+/// project-owned files rather than owned outputs. The destination
+/// directory is the trust boundary: no component below it may be a
+/// symlink.
 fn render(options: &Options, out: &Path) -> Result<i32> {
     let root = &options.root;
     let prepared = Prepared::new(root, &options.cache_root)?;
@@ -447,7 +462,14 @@ fn render(options: &Options, out: &Path) -> Result<i32> {
     let mut rendered = 0usize;
     for output in &plan.outputs {
         for file in &output.files {
-            crate::fsx::write_atomic(&out.join(&file.dest), &file.content, file.executable)?;
+            crate::fsx::refuse_symlinks(out, &file.dest, "render destination", true)?;
+            crate::fsx::write_atomic_under(
+                out,
+                &file.dest,
+                "render destination",
+                &file.content,
+                file.executable,
+            )?;
             rendered += 1;
         }
     }

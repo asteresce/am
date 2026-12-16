@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Network smoke tests against the published repository.
 //!
 //! The Git input URL is resolved from this checkout's `origin` remote

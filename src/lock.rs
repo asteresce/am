@@ -81,7 +81,7 @@ impl LockFile {
         let mut json =
             serde_json::to_string_pretty(self).with_context(|| "failed to serialize am.lock")?;
         json.push('\n');
-        crate::fsx::write_atomic(&Self::path(root), json.as_bytes(), false)
+        crate::fsx::write_atomic_under(root, LOCK_FILE, "lock file", json.as_bytes(), false)
     }
 
     /// Whether the lock mirrors the configured inputs exactly.

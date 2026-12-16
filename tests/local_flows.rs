@@ -1,5 +1,8 @@
+#![cfg(unix)]
+
 //! End-to-end flows over local inputs: locking, syncing, Markdown
-//! patches, conflicts, orphans, extras, and rendered previews.
+//! patches, conflicts, orphans, upstream removals, locally added files,
+//! and rendered previews.
 
 mod common;
 
@@ -316,7 +319,7 @@ fn dropped_outputs_are_deleted_as_orphans() {
 }
 
 #[test]
-fn extra_files_inside_managed_directories_are_removed() {
+fn locally_added_files_are_kept_until_forced() {
     let fixture = Fixture::new();
     let source = Source::new();
     source.write("templates/a.md", "# A\n");
@@ -335,15 +338,99 @@ fn extra_files_inside_managed_directories_are_removed() {
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
+    // Files added inside the managed directory are locally added: a
+    // normal sync keeps them and check reports them, without failing.
     fixture.write(".am/templates/extra.txt", "stray\n");
     fixture.write(".am/templates/nested/deep.txt", "stray\n");
-    assert_eq!(fixture.run(Command::Check).unwrap(), 1);
-
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
     fixture.expect_ok(common::sync(false));
+    assert_eq!(fixture.read(".am/templates/extra.txt").unwrap(), "stray\n");
+    assert!(fixture.exists(".am/templates/nested/deep.txt"));
+    assert!(fixture.exists(".am/templates/a.md"));
+
+    // `--force` removes them.
+    fixture.expect_ok(common::sync(true));
     assert!(!fixture.exists(".am/templates/extra.txt"));
     assert!(!fixture.exists(".am/templates/nested/deep.txt"));
     assert!(!fixture.exists(".am/templates/nested"));
     assert!(fixture.exists(".am/templates/a.md"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+
+    // The manifest still records only the planned file.
+    let manifest = fixture.read("am.manifest").unwrap();
+    assert!(!manifest.contains("extra.txt"), "manifest: {manifest}");
+}
+
+#[test]
+fn files_removed_upstream_are_removed_by_normal_sync() {
+    let fixture = Fixture::new();
+    let source = Source::new();
+    source.write("templates/a.md", "# A\n");
+    source.write("templates/b.md", "# B\n");
+    fixture.config(&format!(
+        r#"{{
+  "version": 1,
+  "inputs": {{
+    "src": {{"type": "local", "path": "{}"}}
+  }},
+  "outputs": {{
+    "templates": {{"from": "src", "path": "templates", "to": ".am/templates"}}
+  }}
+}}"#,
+        source.path().display()
+    ));
+    fixture.expect_ok(common::update(None));
+    fixture.expect_ok(common::sync(false));
+    assert!(fixture.exists(".am/templates/b.md"));
+
+    // Removing a file upstream turns its output into an upstream removal
+    // candidate: a normal sync removes it.
+    std::fs::remove_file(source.path().join("templates/b.md")).unwrap();
+    fixture.expect_ok(common::update(None));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 1);
+    fixture.expect_ok(common::sync(false));
+    assert!(!fixture.exists(".am/templates/b.md"));
+    assert!(fixture.exists(".am/templates/a.md"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+}
+
+#[test]
+fn hand_edited_files_awaiting_upstream_removal_conflict() {
+    let fixture = Fixture::new();
+    let source = Source::new();
+    source.write("templates/a.md", "# A\n");
+    source.write("templates/b.md", "# B\n");
+    fixture.config(&format!(
+        r#"{{
+  "version": 1,
+  "inputs": {{
+    "src": {{"type": "local", "path": "{}"}}
+  }},
+  "outputs": {{
+    "templates": {{"from": "src", "path": "templates", "to": ".am/templates"}}
+  }}
+}}"#,
+        source.path().display()
+    ));
+    fixture.expect_ok(common::update(None));
+    fixture.expect_ok(common::sync(false));
+
+    // The file disappears upstream while it was hand-edited locally:
+    // sync refuses without --force and keeps the local edit.
+    std::fs::remove_file(source.path().join("templates/b.md")).unwrap();
+    fixture.expect_ok(common::update(None));
+    fixture.write(".am/templates/b.md", "# Hand edit\n");
+    let error = fixture.expect_err(common::sync(false));
+    assert!(
+        error.contains("refusing to overwrite hand edits"),
+        "a hand-edited file removed upstream should conflict: {error}"
+    );
+    assert_eq!(fixture.read(".am/templates/b.md").unwrap(), "# Hand edit\n");
+
+    // Forcing removes it, restoring the upstream shape.
+    fixture.expect_ok(common::sync(true));
+    assert!(!fixture.exists(".am/templates/b.md"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
 #[test]

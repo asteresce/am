@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! End-to-end flows over Git inputs, using local repositories as remotes
 //! so no network access is ever required.
 

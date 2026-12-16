@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Strict configuration validation: every rule must fail loudly.
 
 mod common;

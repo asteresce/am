@@ -202,7 +202,8 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
         });
     }
 
-    // Dropped outputs, then extra files inside managed directories.
+    // Dropped outputs, then upstream removals and locally added files
+    // inside managed directories.
     for orphan in &report.orphans {
         let removes = orphan
             .files
@@ -221,21 +222,38 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
             reason,
         });
     }
+    let mut local_files = 0;
     for output in &report.outputs {
         if output.is_file_output {
             continue;
         }
-        let extras = output
+        let removes = output
             .files
             .iter()
             .filter(|file| matches!(file.action, Action::Remove { .. }))
             .count();
-        if extras > 0 {
+        if removes > 0 {
             rows.push(Row {
                 keyword: "REMOVE",
                 style: Style::Magenta,
                 dest: format!("{}/", output.to),
-                reason: format!("{extras} extra file(s)"),
+                reason: format!("{removes} file(s) removed upstream"),
+            });
+        }
+        let locals = output
+            .files
+            .iter()
+            .filter(|file| matches!(file.action, Action::Local { .. }))
+            .count();
+        if locals > 0 {
+            local_files += locals;
+            rows.push(Row {
+                keyword: "LOCAL",
+                style: Style::Yellow,
+                dest: format!("{}/", output.to),
+                reason: format!(
+                    "{locals} locally added file(s) kept · `am sync --force` removes them"
+                ),
             });
         }
     }
@@ -247,8 +265,10 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
             dest: pending.file.clone(),
             reason: if pending.created {
                 "will create".into()
-            } else {
+            } else if pending.changes.is_empty() {
                 "update pending".into()
+            } else {
+                format!("update pending · {}", pending.changes.join(", "))
             },
         });
     }
@@ -257,7 +277,7 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
         .outputs
         .iter()
         .flat_map(|output| output.files.iter())
-        .filter(|file| file.action == Action::Clean)
+        .filter(|file| matches!(file.action, Action::Clean))
         .count();
     if clean > 0 {
         rows.push(Row {
@@ -284,7 +304,7 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
     }
 
     out.push('\n');
-    let verdict = if report.is_clean() {
+    let verdict = if report.is_clean() && local_files == 0 {
         palette.paint(Style::BoldGreen, "everything up to date")
     } else {
         let mut parts: Vec<String> = Vec::new();
@@ -299,6 +319,9 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
         }
         if !report.json.is_empty() {
             parts.push(format!("{} JSON change(s)", report.json.len()));
+        }
+        if local_files > 0 {
+            parts.push(format!("{local_files} locally added file(s) kept"));
         }
         let text = parts.join(" · ");
         if conflict_count > 0 {
@@ -341,6 +364,8 @@ pub enum OutputsView {
         orphans: usize,
         /// JSON patch targets with pending changes.
         json: usize,
+        /// Locally added files inside managed directories.
+        local: usize,
     },
 }
 
@@ -402,7 +427,13 @@ pub fn render_status(data: &StatusData, palette: &Palette) -> String {
     });
     out.push('\n');
 
-    if let OutputsView::Counts { orphans, json, .. } = &data.outputs {
+    if let OutputsView::Counts {
+        orphans,
+        json,
+        local,
+        ..
+    } = &data.outputs
+    {
         out.push_str(&format!("{:<8} ", "cleanup"));
         out.push_str(&if *orphans > 0 {
             palette.paint(Style::Magenta, &format!("{orphans} orphan(s)"))
@@ -416,6 +447,17 @@ pub fn render_status(data: &StatusData, palette: &Palette) -> String {
             palette.paint(Style::Yellow, &format!("{json} change(s) pending"))
         } else {
             format!("{json} change(s) pending")
+        });
+        out.push('\n');
+
+        out.push_str(&format!("{:<8} ", "local"));
+        out.push_str(&if *local > 0 {
+            palette.paint(
+                Style::Yellow,
+                &format!("{local} locally added file(s) kept"),
+            )
+        } else {
+            format!("{local} locally added file(s)")
         });
         out.push('\n');
     }
@@ -547,16 +589,20 @@ pub fn render_listing(rows: &[(String, usize, bool)], palette: &Palette) -> Stri
 
 /// Render a one-line `sync` summary.
 pub fn render_sync_summary(summary: &SyncSummary, palette: &Palette) -> String {
-    if summary.written + summary.removed + summary.json_changed == 0 {
+    if summary.written + summary.removed + summary.json_changed + summary.kept == 0 {
         format!(
             "{}\n",
             palette.paint(Style::BoldGreen, "everything up to date")
         )
     } else {
-        format!(
-            "wrote {} file(s), removed {}, applied {} JSON change(s)\n",
+        let mut line = format!(
+            "wrote {} file(s), removed {}, applied {} JSON change(s)",
             summary.written, summary.removed, summary.json_changed
-        )
+        );
+        if summary.kept > 0 {
+            line.push_str(&format!(", kept {} locally added file(s)", summary.kept));
+        }
+        format!("{line}\n")
     }
 }
 
@@ -645,6 +691,7 @@ mod tests {
                 file: "cfg/settings.json".to_string(),
                 created: true,
                 merged: serde_json::json!({"enabled": true}),
+                changes: Vec::new(),
             });
         }
         report
@@ -671,6 +718,56 @@ mod tests {
              JSON     cfg/settings.json  will create\n\
              \n\
              1 pending · 1 orphan(s) · 1 JSON change(s) — run `am sync`\n"
+        );
+    }
+
+    #[test]
+    fn check_renders_upstream_removals_and_local_files() {
+        let mut report = report_with(vec![Action::Clean], false, false);
+        let output = &mut report.outputs[0];
+        output.is_file_output = false;
+        output.to = ".am/templates".to_string();
+        output.files.push(FileReport {
+            dest: ".am/templates/gone.md".to_string(),
+            planned: None,
+            action: Action::Remove {
+                reason: "removed upstream",
+            },
+        });
+        output.files.push(FileReport {
+            dest: ".am/templates/notes.txt".to_string(),
+            planned: None,
+            action: Action::Local {
+                reason: "locally added inside a managed directory output",
+            },
+        });
+        let rendered = render_check(&report, &Palette::plain());
+        assert_eq!(
+            rendered,
+            "REMOVE   .am/templates/  1 file(s) removed upstream\n\
+             LOCAL    .am/templates/  1 locally added file(s) kept · `am sync --force` removes them\n\
+             CLEAN                    1 file(s) up to date\n\
+             \n\
+             1 locally added file(s) kept — run `am sync`\n"
+        );
+    }
+
+    #[test]
+    fn check_lists_json_value_changes() {
+        let mut report = report_with(vec![Action::Clean], false, false);
+        report.json.push(JsonReport {
+            file: "cfg/state.json".to_string(),
+            created: false,
+            merged: serde_json::json!({"mode": "strict"}),
+            changes: vec![r#"mode: "loose" -> "strict""#.to_string()],
+        });
+        let rendered = render_check(&report, &Palette::plain());
+        assert_eq!(
+            rendered,
+            "JSON     cfg/state.json  update pending · mode: \"loose\" -> \"strict\"\n\
+             CLEAN                    1 file(s) up to date\n\
+             \n\
+             1 JSON change(s) — run `am sync`\n"
         );
     }
 
@@ -704,6 +801,7 @@ mod tests {
                 conflicts: 0,
                 orphans: 1,
                 json: 2,
+                local: 0,
             },
         };
         let rendered = render_status(&data, &Palette::plain());
@@ -714,7 +812,36 @@ mod tests {
              manifest present · 3 output(s)\n\
              outputs  2 clean · 1 pending\n\
              cleanup  1 orphan(s)\n\
-             json     2 change(s) pending\n"
+             json     2 change(s) pending\n\
+             local    0 locally added file(s)\n"
+        );
+    }
+
+    #[test]
+    fn status_renders_local_files_when_present() {
+        let data = StatusData {
+            root: PathBuf::from("/tmp/p"),
+            lock: LockView::Fresh(1),
+            manifest: Some(1),
+            outputs: OutputsView::Counts {
+                clean: 1,
+                pending: 0,
+                conflicts: 0,
+                orphans: 0,
+                json: 0,
+                local: 2,
+            },
+        };
+        let rendered = render_status(&data, &Palette::plain());
+        assert_eq!(
+            rendered,
+            "project  /tmp/p\n\
+             lock     fresh · 1 input(s)\n\
+             manifest present · 1 output(s)\n\
+             outputs  1 clean · 0 pending\n\
+             cleanup  0 orphan(s)\n\
+             json     0 change(s) pending\n\
+             local    2 locally added file(s) kept\n"
         );
     }
 
@@ -784,11 +911,21 @@ mod tests {
         let busy = crate::engine::SyncSummary {
             written: 3,
             removed: 1,
+            kept: 0,
             json_changed: 2,
         };
         assert_eq!(
             render_sync_summary(&busy, &Palette::plain()),
             "wrote 3 file(s), removed 1, applied 2 JSON change(s)\n"
+        );
+        let keeping = crate::engine::SyncSummary {
+            kept: 1,
+            ..crate::engine::SyncSummary::default()
+        };
+        assert_eq!(
+            render_sync_summary(&keeping, &Palette::plain()),
+            "wrote 0 file(s), removed 0, applied 0 JSON change(s), \
+             kept 1 locally added file(s)\n"
         );
     }
 }

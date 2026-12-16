@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! SSH-style input URLs, tested offline through a transport shim.
 //!
 //! `am` delegates transport to system Git, so what needs proving here is

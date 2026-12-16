@@ -14,9 +14,9 @@ reconciled contract:
 - **Provenance** — every input is locked to an exact state: a SHA-256
   tree hash for directories, a full commit for Git, recorded in
   `am.lock`.
-- **Safe reconciliation** — `sync` writes exactly the planned bytes and
-  refuses to clobber hand edits; `check` previews the same plan without
-  writing anything.
+- **Safe reconciliation** — `sync` writes exactly the planned bytes,
+  refuses to clobber hand edits, and never deletes files you added
+  locally; `check` previews the same plan without writing anything.
 - **Light patching** — stamp frontmatter on vendored docs or merge
   settings into project JSON, without maintaining a fork.
 
@@ -28,11 +28,28 @@ Typical uses:
   prompts among them — where local tweaks stay protected as conflicts;
 - keeping a mirror of trusted files in lockstep with their source.
 
-## Build
+## Install
+
+Prebuilt binaries for Linux (x86_64, aarch64) and macOS (x86_64,
+aarch64) are attached to every [GitHub
+release](https://github.com/asteresce/am/releases). Download the archive
+for your platform, verify it against the release's `SHA256SUMS.txt`,
+and put the binary on your `PATH`:
 
 ```bash
-cargo build
+tar xzf am-v0.2.0-<target>.tar.gz
+sudo install -m 755 am-v0.2.0-<target>/am /usr/local/bin/am
+am --version
 ```
+
+To build from source instead:
+
+```bash
+cargo install --locked --git https://github.com/asteresce/am --tag v0.2.0
+```
+
+Platform support: Linux and macOS. Windows is not supported; see
+[Platform support](#platform-support).
 
 ## Usage
 
@@ -65,9 +82,79 @@ Day to day:
 
 - Hand-edited managed files are conflicts; `sync` refuses without
   `--force`.
+- Files you add inside a managed directory are kept. A normal `sync`
+  never deletes them; `am sync --force` removes them when you want the
+  directory to mirror its source exactly.
 - Reports are aligned and colored on a terminal, plain when piped and
   under `NO_COLOR`; `am show` content bytes are never decorated, so
   piping them reproduces the file exactly.
+
+## Ownership and conflicts
+
+`am` classifies every file it encounters inside a managed destination:
+
+| Category | Meaning | What `sync` does |
+|---|---|---|
+| **Managed** | planned and recorded in the manifest | nothing (clean) |
+| **Adopted** | matches the plan but not yet recorded | records it in the manifest |
+| **Locally added** | inside a managed directory, owned by neither the plan nor the manifest | keeps it; only `--force` removes it |
+| **Hand-edited** | managed, but differs from the manifest | conflicts; refuses without `--force` |
+| **Orphaned** | recorded for a dropped or moved output | removes it, unless hand-edited |
+| **Removed upstream** | recorded, but its source dropped it | removes it, unless hand-edited |
+
+Consequences worth internalizing:
+
+- Adding a file inside a managed directory is safe. It is reported as
+  `LOCAL` by `check` and `status`, and no normal sync will delete it.
+- Removing a file upstream still cleans up the corresponding managed
+  file on the next `sync` — unless you hand-edited it, in which case it
+  becomes a conflict and the decision stays yours.
+- `--force` is the one switch that overrides your judgment: it
+  overwrites hand-edited managed files *and* removes locally added
+  files.
+
+### Failed syncs recover with `check` and a repeated `sync`
+
+`sync` is atomic per file, not across the whole project. A failure
+midway (a full disk, an unwritable directory) can leave the project
+partially reconciled. The recovery model is simple and tested:
+
+- Files already written are recognized as adopted or clean on the next
+  run.
+- `check` always reports the exact remaining work.
+- The manifest is only rewritten after output mutations complete, so a
+  failed run never records state it did not reach.
+- Re-running `sync` converges without data loss or duplicate changes.
+  A conflict never lets a hand-edited file be silently overwritten,
+  with or without a failure.
+
+No journal is needed: the manifest, the plan, and the working tree are
+enough to describe any intermediate state precisely.
+
+## Filesystem safety
+
+Every path `am` touches is project-relative and validated (`/`-separated,
+no empty, `.`, or `..` components). One symlink policy governs all of
+`check`, `status`, `sync`, `render`, and JSON patching:
+
+- The project root (or a `render --out` destination) is the trust
+  boundary. Below it, no read, write, or removal ever follows a
+  symlinked path component; such paths fail loudly with actionable
+  errors instead.
+- Discovery inside managed directories never follows directory
+  symlinks; symlinks and special files (FIFOs, sockets) found there are
+  errors, never silent traversal targets.
+- Writes are atomic per file (a sibling temporary file is renamed into
+  place) and re-check path components immediately before the rename.
+  Cleanup never removes files through — or removes — a symlink, and
+  pruned directories are re-verified as real directories first.
+- `am.manifest` paths are validated at load time, so a hand-edited
+  manifest cannot steer deletions outside the project.
+
+Supported filesystem assumptions: local filesystems with POSIX
+semantics (Linux, macOS). Path-replacement races between the component
+re-check and the mutation are a documented residual window: they
+require a local attacker racing your `sync`.
 
 ## Configuration
 
@@ -119,11 +206,26 @@ next, then per-output values, which override global keys. Without
 ### JSON patches
 
 Each entry targets a project-relative file. Missing targets are created;
-existing targets must contain valid JSON. Objects merge recursively,
-arrays form a deterministic union, and scalars are replaced. Global
-patches apply first, then per-output patches in output-name order. Targets
-are never recorded in `am.manifest`, never deleted, and may not overlap
-outputs or state files.
+existing targets must contain valid JSON — an invalid target is never
+overwritten. Merge semantics, in full:
+
+- **Objects merge recursively.** Keys absent from the target are added;
+  existing keys are merged by the same rules.
+- **Arrays form a deterministic union**: target order first, then
+  unseen patch entries. Global patches apply first, then per-output
+  patches in output-name order.
+- **Scalars are replaced.**
+- **Local edits to patched values may be overwritten.** JSON targets
+  are project-owned but deliberately carry no applied-state history,
+  so `am` cannot distinguish your edit from the previous patch result:
+  the next `sync` writes the planned value. `check` makes this visible
+  ahead of time — every changed value is reported as
+  `mode: "loose" -> "strict"`, `list += 1`, and so on.
+- **Changed targets are pretty-printed**, so a patched file's bytes are
+  rewritten even when the merge only touches one key.
+- Targets are never recorded in `am.manifest`, never deleted, and may
+  not overlap outputs or state files. Repeated `sync`s are idempotent
+  and byte-stable.
 
 ## State files
 
@@ -159,6 +261,13 @@ automatically when a process exits.
   identity are verified before every read. Symlinks and submodules are
   rejected.
 
+## Platform support
+
+`am` supports **Linux and macOS**; CI runs the full offline gate on both.
+Windows is not supported: the tool's ownership and executable-bit model
+is Unix-shaped, and the test suite is Unix-only. On any other platform
+the binary is untested and unsupported.
+
 ## Verification
 
 ```bash
@@ -167,10 +276,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The default test suite uses temporary directories and local Git repositories
-only; it never touches the network. On top of it, ignored network smoke
-tests use the published repository as its own Git input and can be run
-explicitly:
+The default test suite uses temporary directories and local Git
+repositories only; it never touches the network. It includes adversarial
+filesystem tests (`tests/filesystem_safety.rs`) and failure-injection
+recovery tests (`tests/sync_recovery.rs`). On top of it, ignored network
+smoke tests use the published repository as its own Git input and can
+be run explicitly:
 
 ```bash
 cargo test --test network_smoke -- --ignored

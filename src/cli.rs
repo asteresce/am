@@ -79,7 +79,8 @@ pub enum Command {
     },
     /// Apply pending changes to the project
     Sync {
-        /// Overwrite hand-edited managed files instead of reporting conflicts
+        /// Overwrite hand-edited managed files and remove locally added
+        /// files instead of reporting them
         #[arg(long)]
         force: bool,
     },

@@ -61,6 +61,75 @@ pub fn apply_chunks(existing: Option<Value>, chunks: &[Value]) -> Result<Value> 
     Ok(target)
 }
 
+/// Describe the differences a merge produces, as short deterministic
+/// phrases such as `mode: "loose" -> "strict"` or `list += 1`.
+///
+/// JSON targets are project-owned but outside the manifest, so `am`
+/// records no previously applied state and cannot distinguish a local
+/// edit from an earlier patch result. This report is the safeguard:
+/// every value the merge would overwrite is visible before `sync`
+/// touches the file.
+pub fn describe_changes(existing: Option<&Value>, merged: &Value) -> Vec<String> {
+    let mut changes = Vec::new();
+    match existing {
+        None => changes.push("creates the file".into()),
+        Some(existing) => describe_diff(existing, merged, "", &mut changes),
+    }
+    changes
+}
+
+/// Recursively collect differences between `before` and `after`.
+///
+/// Merges never remove keys, so only additions and replacements
+/// appear. Arrays are summarized by the number of appended items.
+fn describe_diff(before: &Value, after: &Value, path: &str, changes: &mut Vec<String>) {
+    match (before, after) {
+        (Value::Object(before_map), Value::Object(after_map)) => {
+            for (key, after_value) in after_map {
+                let key_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                match before_map.get(key) {
+                    None => changes.push(format!("{key_path}: added")),
+                    Some(before_value) => {
+                        describe_diff(before_value, after_value, &key_path, changes)
+                    }
+                }
+            }
+        }
+        (Value::Array(before_items), Value::Array(after_items)) => {
+            let added = after_items.len() - before_items.len();
+            if added > 0 {
+                let label = if path.is_empty() { "array" } else { path };
+                changes.push(format!("{label} += {added}"));
+            }
+        }
+        (before, after) => {
+            if before != after {
+                let label = if path.is_empty() { "value" } else { path };
+                changes.push(format!(
+                    "{label}: {} -> {}",
+                    short_value(before),
+                    short_value(after)
+                ));
+            }
+        }
+    }
+}
+
+/// Render a JSON value for a change phrase, truncating long forms.
+fn short_value(value: &Value) -> String {
+    let rendered = value.to_string();
+    if rendered.chars().count() > 32 {
+        let truncated: String = rendered.chars().take(29).collect();
+        format!("{truncated}...")
+    } else {
+        rendered
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +191,42 @@ mod tests {
     fn object_patch_replaces_a_scalar_target_value() {
         let result = apply_chunks(Some(json!({"a": 1})), &[json!({"a": {"x": 1}})]).unwrap();
         assert_eq!(result, json!({"a": {"x": 1}}));
+    }
+
+    #[test]
+    fn describe_changes_lists_scalar_overwrites() {
+        let before = json!({"mode": "loose", "keep": true});
+        let after = json!({"mode": "strict", "keep": true, "enabled": false});
+        let changes = describe_changes(Some(&before), &after);
+        // Object keys are visited in the map's (alphabetical) order.
+        assert_eq!(
+            changes,
+            vec!["enabled: added", r#"mode: "loose" -> "strict""#]
+        );
+    }
+
+    #[test]
+    fn describe_changes_counts_array_growth_and_recurses() {
+        let before = json!({"nested": {"list": [1, 2], "x": 1}});
+        let after = json!({"nested": {"list": [1, 2, 3, 4], "x": 2}});
+        let changes = describe_changes(Some(&before), &after);
+        assert_eq!(changes, vec!["nested.list += 2", "nested.x: 1 -> 2"]);
+    }
+
+    #[test]
+    fn describe_changes_truncates_long_values() {
+        let long = "a".repeat(40);
+        let before = json!({"text": long});
+        let after = json!({"text": "different but also quite long indeed yes"});
+        let changes = describe_changes(Some(&before), &after);
+        // A 42-character rendering (`"`, 40 letters, `"`) truncates to 29
+        // characters — the opening quote and 28 letters — plus `...`.
+        let truncated_head = format!("\"{}...", "a".repeat(28));
+        assert_eq!(
+            changes,
+            vec![format!(
+                "text: {truncated_head} -> \"different but also quite lon..."
+            )]
+        );
     }
 }

@@ -4,10 +4,11 @@
 //! `am.manifest`. JSON patch targets are never recorded here and never
 //! deleted.
 
+use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use anyhow::{Context as _, Result};
+use crate::paths::validate_rel;
 
 /// `am.manifest` document: owned outputs after Markdown patching.
 pub type Manifest = Vec<ManifestOutput>;
@@ -45,6 +46,10 @@ pub fn manifest_path(root: &Path) -> std::path::PathBuf {
 }
 
 /// Load the manifest, returning `None` when it does not exist.
+///
+/// Every recorded path must be a well-formed project-relative path:
+/// the manifest drives removals, so a hand-edited manifest with an
+/// escaping path is rejected instead of ever being followed.
 pub fn load(root: &Path) -> Result<Option<Manifest>> {
     let path = manifest_path(root);
     let bytes = match std::fs::read(&path) {
@@ -56,6 +61,27 @@ pub fn load(root: &Path) -> Result<Option<Manifest>> {
     };
     let manifest: Manifest = serde_json::from_slice(&bytes)
         .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+    let mut names: Vec<&str> = Vec::new();
+    for entry in &manifest {
+        ensure!(
+            !entry.output.is_empty(),
+            "invalid manifest `{}`: an output has an empty name",
+            path.display()
+        );
+        ensure!(
+            !names.contains(&entry.output.as_str()),
+            "invalid manifest `{}`: duplicate output `{}`",
+            path.display(),
+            entry.output
+        );
+        names.push(&entry.output);
+        validate_rel(&entry.path, "manifest output path")
+            .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+        for file in &entry.files {
+            validate_rel(&file.path, "manifest file path")
+                .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+        }
+    }
     Ok(Some(manifest))
 }
 
@@ -64,5 +90,5 @@ pub fn save(root: &Path, manifest: &Manifest) -> Result<()> {
     let mut json = serde_json::to_string_pretty(manifest)
         .with_context(|| "failed to serialize am.manifest")?;
     json.push('\n');
-    crate::fsx::write_atomic(&manifest_path(root), json.as_bytes(), false)
+    crate::fsx::write_atomic_under(root, MANIFEST_FILE, "manifest", json.as_bytes(), false)
 }
