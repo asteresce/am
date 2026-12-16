@@ -37,15 +37,15 @@ for your platform, verify it against the release's `SHA256SUMS.txt`,
 and put the binary on your `PATH`:
 
 ```bash
-tar xzf am-v0.2.0-<target>.tar.gz
-sudo install -m 755 am-v0.2.0-<target>/am /usr/local/bin/am
+tar xzf am-<semver>-<target>.tar.gz
+sudo install -m 755 am-<semver>-<target>/am /usr/local/bin/am
 am --version
 ```
 
 To build from source instead:
 
 ```bash
-cargo install --locked --git https://github.com/asteresce/am --tag v0.2.0
+cargo install --locked --git https://github.com/asteresce/am --tag <semver>
 ```
 
 Platform support: Linux and macOS. Windows is not supported; see
