@@ -28,7 +28,7 @@ pub fn validate_config(cfg: &Config, root: &Path) -> Result<()> {
         cfg.version
     );
 
-    for (name, input) in &cfg.inputs {
+    for (name, input) in cfg.inputs.iter() {
         validate_input(name, input)?;
     }
 
@@ -39,7 +39,7 @@ pub fn validate_config(cfg: &Config, root: &Path) -> Result<()> {
         validate_json_patch(patch, &cfg.outputs, format_args!("patch.json[{index}]"))?;
     }
 
-    for (name, output) in &cfg.outputs {
+    for (name, output) in cfg.outputs.iter() {
         validate_output(name, output, cfg)?;
     }
     validate_output_overlap(&cfg.outputs)?;
@@ -214,14 +214,14 @@ fn validate_output_overlap(outputs: &std::collections::BTreeMap<String, Output>)
 /// project root itself (`"."`): placing outputs inside the project input is
 /// the normal arrangement and must keep working.
 fn validate_local_input_overlap(cfg: &Config, root: &Path) -> Result<()> {
-    for (input_name, input) in &cfg.inputs {
+    for (input_name, input) in cfg.inputs.iter() {
         let Input::Local { path } = input else {
             continue;
         };
         let Some(input_rel) = local_input_project_rel(root, path) else {
             continue;
         };
-        for (output_name, output) in &cfg.outputs {
+        for (output_name, output) in cfg.outputs.iter() {
             if output.to == input_rel {
                 bail!(
                     "output `{output_name}` destination `{}` is also local input `{input_name}`",

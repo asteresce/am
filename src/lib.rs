@@ -13,6 +13,7 @@ pub mod commands;
 pub mod config;
 pub mod engine;
 pub mod fsx;
+pub mod guard;
 pub mod hash;
 pub mod input;
 pub mod lock;

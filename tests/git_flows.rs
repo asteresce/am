@@ -246,6 +246,65 @@ fn git_inputs_reject_symlinks_and_submodules() {
 }
 
 #[test]
+fn fetched_commits_survive_cache_gc() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    let url = remote.path().display().to_string();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+
+    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let rev = lock["inputs"]["upstream"]["rev"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cache_dir = am::input::git::repo_dir(&fixture.cache, &url);
+
+    // The fetched commit is pinned under refs/am/, and FETCH_HEAD alone
+    // would not keep it reachable.
+    let pinned = git(&cache_dir, &["rev-parse", &format!("refs/am/{rev}")]);
+    assert_eq!(pinned.trim(), rev);
+
+    // A garbage-collected cache keeps the locked input usable: check
+    // still materializes the input (exit 1 here only because the
+    // outputs have not been synced in this test yet).
+    git(&cache_dir, &["gc", "--prune=now", "--quiet"]);
+    assert_eq!(fixture.run(Command::Check).unwrap(), 1);
+    fixture.expect_ok(common::sync(false));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+
+    // Re-pinning is idempotent: fetch succeeds with the commit present.
+    fixture.expect_ok(common::fetch(None));
+}
+
+#[test]
+fn annotated_tags_resolve_to_their_commits() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    git(remote.path(), &["tag", "-a", "v1", "-m", "first release"]);
+    fixture.config(&git_config(remote.path(), r#""ref": "v1""#));
+
+    fixture.expect_ok(common::update(None));
+    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let rev = lock["inputs"]["upstream"]["rev"].as_str().unwrap();
+
+    // `ls-remote` reports the tag OBJECT for an annotated tag; the lock
+    // must record the commit it peels to, not the tag itself.
+    let tag_object = git(remote.path(), &["rev-parse", "v1"]);
+    let commit = git(remote.path(), &["rev-parse", "v1^{commit}"]);
+    assert_ne!(
+        rev,
+        tag_object.trim(),
+        "the lock must not record a tag object"
+    );
+    assert_eq!(rev, commit.trim());
+
+    fixture.expect_ok(common::sync(false));
+    assert!(fixture.exists(".am/guide.md"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+}
+
+#[test]
 fn git_remote_commits_are_read_without_a_checkout() {
     // The cache must stay a bare repository with no working tree.
     let fixture = Fixture::new();

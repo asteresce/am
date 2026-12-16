@@ -74,7 +74,8 @@ General rules:
 - `to` is an exact project-relative destination.
 - Source shape determines output shape: a file selection produces a file
   output, a directory selection mirrors the directory.
-- Input and output names are stable identifiers.
+- Input and output names are stable identifiers, and duplicate names
+  fail loudly instead of silently shadowing an entry.
 - Unknown keys and invalid paths fail loudly.
 
 ### Markdown patches
@@ -103,6 +104,12 @@ outputs or state files.
 - `am.manifest` — owned outputs after Markdown patching; written only by
   `am sync`. `am fetch` changes neither file.
 
+State-changing commands hold an advisory guard — one `update` or `sync`
+per project at a time, and one fetch per cached repository — so
+concurrent `am` processes queue instead of interleaving writes. The
+guard files live in the system temporary directory and release
+automatically when a process exits.
+
 ## Inputs
 
 - **Local inputs** select a directory of regular files. Relative paths
@@ -119,9 +126,11 @@ outputs or state files.
   URL system Git understands is accepted: `https://`, `ssh://`,
   scp-style `user@host:path`, and local paths. SSH runs in batch mode by
   default (`ssh -oBatchMode=yes` unless `GIT_SSH_COMMAND` is set), so
-  keys must be non-interactive and host keys pre-trusted. The locked
-  commit and tree identity are verified before every read. Symlinks and
-  submodules are rejected.
+  keys must be non-interactive and host keys pre-trusted. Every fetched
+  commit is pinned under `refs/am/<rev>` in the cache, so garbage
+  collection can never prune a locked input. The locked commit and tree
+  identity are verified before every read. Symlinks and submodules are
+  rejected.
 
 ## Verification
 

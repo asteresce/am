@@ -372,6 +372,63 @@ fn input_references_and_shapes_are_validated() {
 }
 
 #[test]
+fn duplicate_names_are_rejected() {
+    let fixture = Fixture::new();
+    let src = Source::new();
+    let src_path = src.path().display().to_string();
+
+    // A repeated input name must not silently shadow the first entry.
+    let error = rejects(
+        &fixture,
+        r#"{"version": 1, "inputs": {
+                "src": {"type": "local", "path": "SRC"},
+                "src": {"type": "local", "path": "SRC"}
+            }, "outputs": {}}"#
+            .replace("SRC", &src_path)
+            .as_str(),
+    );
+    assert!(
+        error.contains("duplicate key"),
+        "duplicate input names should fail: {error}"
+    );
+
+    // Output names are stable identifiers too.
+    let error = rejects(
+        &fixture,
+        r#"{"version": 1, "inputs": {"src": {"type": "local", "path": "SRC"}}, "outputs": {
+                "out": {"from": "src", "path": "a.md", "to": ".am/a.md"},
+                "out": {"from": "src", "path": "b.md", "to": ".am/b.md"}
+            }}"#
+        .replace("SRC", &src_path)
+        .as_str(),
+    );
+    assert!(
+        error.contains("duplicate key"),
+        "duplicate output names should fail: {error}"
+    );
+
+    // A hand-edited lock with duplicate names fails loudly as well.
+    fixture.config(
+        r#"{"version": 1, "inputs": {"src": {"type": "local", "path": "SRC"}}, "outputs": {}}"#
+            .replace("SRC", &src_path)
+            .as_str(),
+    );
+    fixture.expect_ok(common::update(None));
+    let lock = fixture.read("am.lock").unwrap();
+    let duplicated = lock.replacen(
+        r#""inputs": {"#,
+        r#""inputs": {"dup": {"type": "local", "path": "."}, "#,
+        1,
+    );
+    fixture.write("am.lock", &duplicated);
+    let error = fixture.expect_err(Command::Validate);
+    assert!(
+        error.contains("duplicate key") || error.contains("invalid lock file"),
+        "a corrupted lock should fail validate: {error}"
+    );
+}
+
+#[test]
 fn non_markdown_file_outputs_reject_markdown_patches_at_runtime() {
     let fixture = Fixture::new();
     let source = Source::new();

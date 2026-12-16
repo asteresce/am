@@ -88,6 +88,7 @@ fn init(options: &Options) -> Result<i32> {
 /// `am update [INPUT]`: resolve inputs and rewrite `am.lock`.
 fn update(options: &Options, input: Option<&str>) -> Result<i32> {
     let root = &options.root;
+    let _guard = crate::guard::Guard::project(root)?;
     let config = load_config(root)?;
     let existing = LockFile::load(root)?;
     let names: Vec<String> = match input {
@@ -104,7 +105,7 @@ fn update(options: &Options, input: Option<&str>) -> Result<i32> {
         }
     };
 
-    let mut locked: BTreeMap<String, LockedInput> =
+    let mut locked: crate::config::UniqueMap<String, LockedInput> =
         existing.map(|lock| lock.inputs).unwrap_or_default();
     locked.retain(|name, _| config.inputs.contains_key(name));
 
@@ -205,6 +206,10 @@ fn fetch_one(options: &Options, config: &Config, lock: &LockFile, name: &str) ->
             let git_dir = git::repo_dir(&options.cache_root, url);
             if !git::has_commit(&git_dir, rev) {
                 git::fetch(&git_dir, url, rev).with_context(|| format!("input `{name}`"))?;
+            } else {
+                // The commit is already cached; re-pin it in case the
+                // cache predates pinning.
+                git::pin(&git_dir, rev).with_context(|| format!("input `{name}`"))?;
             }
             let found = git::commit_tree(&git_dir, rev)?;
             let expected = tree
@@ -234,7 +239,7 @@ fn ls(options: &Options, target: Option<&str>) -> Result<i32> {
             if config.outputs.is_empty() {
                 println!("(no outputs configured)");
             }
-            for (name, output) in &config.outputs {
+            for (name, output) in config.outputs.iter() {
                 let path = output.path.as_deref().unwrap_or("(entire input)");
                 println!("{name}\t{}\t{path}\t{}", output.from, output.to);
             }
@@ -327,7 +332,7 @@ fn validate(options: &Options) -> Result<i32> {
         bail!("stale lock: {problem}; run `am update`");
     }
     let exclusions = Exclusions::from_config(&config);
-    for (name, input) in &config.inputs {
+    for (name, input) in config.inputs.iter() {
         let locked = lock
             .inputs
             .get(name)
@@ -428,6 +433,7 @@ fn render(options: &Options, out: &Path) -> Result<i32> {
 /// `am sync [--force]`: apply pending changes and rewrite the manifest.
 fn sync(options: &Options, force: bool) -> Result<i32> {
     let root = &options.root;
+    let _guard = crate::guard::Guard::project(root)?;
     let prepared = Prepared::new(root, &options.cache_root)?;
     let mut snapshots = BTreeMap::new();
     let plan = engine::build_plan(&prepared, &mut snapshots)?;

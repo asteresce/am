@@ -7,7 +7,6 @@
 //! locked with a full commit and the repository tree identity.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
@@ -18,8 +17,9 @@ use anyhow::{Context as _, Result};
 pub struct LockFile {
     /// Lock schema version; must be `1`.
     pub version: u32,
-    /// Resolved inputs keyed by their stable configuration names.
-    pub inputs: BTreeMap<String, LockedInput>,
+    /// Resolved inputs keyed by their stable configuration names. A
+    /// hand-edited lock with duplicate names fails loudly.
+    pub inputs: crate::config::UniqueMap<String, LockedInput>,
 }
 
 /// One resolved input.
@@ -98,7 +98,7 @@ impl LockFile {
         if self.inputs.len() != cfg.inputs.len() {
             return Some("configuration inputs no longer match the lock".into());
         }
-        for (name, input) in &cfg.inputs {
+        for (name, input) in cfg.inputs.iter() {
             let Some(locked) = self.inputs.get(name) else {
                 return Some(format!("input `{name}` is not locked yet"));
             };

@@ -48,7 +48,7 @@ impl Prepared {
             // A project with no inputs needs no lock.
             None if config.inputs.is_empty() => LockFile {
                 version: 1,
-                inputs: BTreeMap::new(),
+                inputs: crate::config::UniqueMap::new(),
             },
             None => bail!(
                 "no `{}` found in `{}`; run `am update`",
@@ -168,7 +168,7 @@ impl<'a> MarkdownOptions<'a> {
 /// Compute the desired state of every output.
 pub fn build_plan(prepared: &Prepared, cache: &mut BTreeMap<String, Snapshot>) -> Result<Plan> {
     let mut outputs = Vec::new();
-    for (name, output) in &prepared.config.outputs {
+    for (name, output) in prepared.config.outputs.iter() {
         outputs.push(plan_output(prepared, name, output, cache)?);
     }
     Ok(Plan { outputs })

@@ -1,8 +1,9 @@
 //! Typed model of the `am` configuration file.
 //!
 //! Every struct uses `#[serde(deny_unknown_fields)]` so that unknown keys
-//! fail loudly. Input and output names are stable `BTreeMap` keys so that
-//! derived behavior is deterministic.
+//! fail loudly, and every identifier-keyed map is a [`UniqueMap`] so that
+//! duplicate names fail loudly too. Input and output names are stable
+//! `BTreeMap` keys so that derived behavior is deterministic.
 //!
 //! `path` is optional on an output: omitting it selects the entire input.
 //! `to` is an exact project-relative destination.
@@ -10,6 +11,85 @@
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
+
+/// A [`BTreeMap`] that rejects duplicate keys while deserializing.
+///
+/// serde's derived struct handling already fails on repeated fields, but
+/// plain maps silently keep the last occurrence. Names in `am.json` and
+/// `am.lock` are stable identifiers, so a repeated key is a mistake that
+/// must fail loudly instead of shadowing an entry.
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct UniqueMap<K: Ord, V>(BTreeMap<K, V>);
+
+impl<K: Ord, V> UniqueMap<K, V> {
+    pub fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<K: Ord, V> Default for UniqueMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Ord, V> Deref for UniqueMap<K, V> {
+    type Target = BTreeMap<K, V>;
+
+    fn deref(&self) -> &BTreeMap<K, V> {
+        &self.0
+    }
+}
+
+impl<K: Ord, V> DerefMut for UniqueMap<K, V> {
+    fn deref_mut(&mut self) -> &mut BTreeMap<K, V> {
+        &mut self.0
+    }
+}
+
+impl<'de, K, V> Deserialize<'de> for UniqueMap<K, V>
+where
+    K: Deserialize<'de> + Ord + std::fmt::Display,
+    V: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor<K, V>(PhantomData<(K, V)>);
+
+        impl<'de, K, V> serde::de::Visitor<'de> for Visitor<K, V>
+        where
+            K: Deserialize<'de> + Ord + std::fmt::Display,
+            V: Deserialize<'de>,
+        {
+            type Value = UniqueMap<K, V>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map with unique keys")
+            }
+
+            fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut map = BTreeMap::new();
+                while let Some((key, value)) = access.next_entry::<K, V>()? {
+                    if map.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!("duplicate key `{key}`")));
+                    }
+                    map.insert(key, value);
+                }
+                Ok(UniqueMap(map))
+            }
+        }
+
+        deserializer.deserialize_map(Visitor(PhantomData))
+    }
+}
 
 /// Top-level `am` configuration document.
 #[derive(Debug, Deserialize, Serialize)]
@@ -21,9 +101,9 @@ pub struct Config {
     #[serde(default)]
     pub patch: GlobalPatch,
     /// Named inputs; names are stable identifiers.
-    pub inputs: BTreeMap<String, Input>,
+    pub inputs: UniqueMap<String, Input>,
     /// Named outputs; names are stable identifiers.
-    pub outputs: BTreeMap<String, Output>,
+    pub outputs: UniqueMap<String, Output>,
 }
 
 /// The name of the configuration file at the project root.
@@ -53,7 +133,7 @@ pub struct GlobalMarkdownPatch {
     pub source_frontmatter: Option<bool>,
     /// Frontmatter keys applied after the source frontmatter.
     #[serde(default)]
-    pub frontmatter: BTreeMap<String, serde_json::Value>,
+    pub frontmatter: UniqueMap<String, serde_json::Value>,
 }
 
 /// One JSON merge patch targeting a project-relative file.
@@ -128,7 +208,7 @@ pub struct OutputMarkdownPatch {
     pub source_frontmatter: Option<bool>,
     /// Frontmatter keys applied last; per-output keys override global keys.
     #[serde(default)]
-    pub frontmatter: BTreeMap<String, serde_json::Value>,
+    pub frontmatter: UniqueMap<String, serde_json::Value>,
 }
 
 impl Config {

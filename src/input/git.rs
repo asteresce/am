@@ -137,12 +137,20 @@ pub fn resolve_ref(url: &str, ref_name: &str) -> Result<String> {
     bail!("ref `{ref_name}` is ambiguous in `{url}`");
 }
 
-/// Shallow-fetch a commit or ref into the cached repository.
+/// Shallow-fetch a commit or ref into the cached repository and pin the
+/// fetched commit with a ref.
 ///
 /// `target` is always a resolved full commit hash in practice; fetching a
 /// raw hash keeps the cache consistent regardless of later ref movement.
+/// The pin keeps the commit reachable, so `git gc` in the cache can never
+/// prune a locked input: `FETCH_HEAD` alone does not count as
+/// reachability.
 pub fn fetch(git_dir: &Path, url: &str, target: &str) -> Result<()> {
     ensure_repo(git_dir)?;
+    // Serialize fetches into one cache repository. `update` may already
+    // hold the project guard; the lock order is always project →
+    // repository, so this cannot deadlock.
+    let _guard = crate::guard::Guard::repository(url)?;
     let url = url.to_string();
     check(
         git(
@@ -150,6 +158,16 @@ pub fn fetch(git_dir: &Path, url: &str, target: &str) -> Result<()> {
             &["fetch", "--depth", "1", "--no-tags", &url, target],
         )?,
         format_args!("fetching `{target}` from `{url}`"),
+    )?;
+    pin(git_dir, &rev_parse(git_dir, "FETCH_HEAD^{commit}")?)
+}
+
+/// Pin a commit under `refs/am/`, idempotently.
+pub fn pin(git_dir: &Path, commit: &str) -> Result<()> {
+    let pin = format!("refs/am/{commit}");
+    check(
+        git(Some(git_dir), &["update-ref", &pin, commit])?,
+        format_args!("pinning the fetched commit as `{pin}`"),
     )?;
     Ok(())
 }
