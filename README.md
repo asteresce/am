@@ -4,6 +4,30 @@
 project-relative output paths. It supports verbatim copies, optional Markdown
 frontmatter patches, and JSON merge patches.
 
+## Why
+
+Copies pulled out of other repositories drift: the next refresh clobbers
+local fixes, nothing records what came from where, and "just copy it
+again" is the whole strategy. `am` turns those copies into a pinned,
+reconciled contract:
+
+- **Provenance** — every input is locked to an exact state: a SHA-256
+  tree hash for directories, a full commit for Git, recorded in
+  `am.lock`.
+- **Safe reconciliation** — `sync` writes exactly the planned bytes and
+  refuses to clobber hand edits; `check` previews the same plan without
+  writing anything.
+- **Light patching** — stamp frontmatter on vendored docs or merge
+  settings into project JSON, without maintaining a fork.
+
+Typical uses:
+
+- vendoring documentation or templates from an upstream repository;
+- pinning generated assets to a release tag;
+- distributing shared assets across projects — agent rules, skills, and
+  prompts among them — where local tweaks stay protected as conflicts;
+- keeping a mirror of trusted files in lockstep with their source.
+
 ## Build
 
 ```bash
@@ -12,40 +36,38 @@ cargo build
 
 ## Usage
 
+Commands run against the project root: the nearest ancestor of the
+working directory holding `am.json`. Set up once, then pin, preview,
+apply:
+
 ```text
-am init
-am update [INPUT]
-am fetch [INPUT]
-am ls
-am ls INPUT[/PATH]
-am show OUTPUT
-am show --rendered OUTPUT
-am validate
-am check
-am status
-am render --out DIR
-am sync [--force]
+am init    write a starter am.json (once)
+am update  resolve inputs, pin them in am.lock
+am check   preview pending changes; exits 1 when anything is pending
+am sync    apply them and record am.manifest
 ```
 
-- `am init` writes a starter `am.json` into the current directory.
-- Every other command runs against the project root: the nearest ancestor
-  of the working directory containing `am.json`.
-- `am ls` lists configured outputs; `am ls INPUT[/PATH]` browses a
-  materialized input.
-- `am show OUTPUT` shows source bytes or a source directory listing;
-  `am show --rendered OUTPUT` shows the patched form.
-- `am check` reports pending changes read-only and exits `1` when
-  anything is pending; `am sync` applies them and rewrites `am.manifest`.
-  Hand-edited managed files are reported as conflicts and refuse to sync
-  without `--force`.
-- `am render --out DIR` writes the rendered tree (Markdown patches
-  included, JSON patches excluded) without touching the project.
-- Reports use an aligned, state-keyword format (`CONFLICT`, `PENDING`,
-  `REMOVE`, `JSON`, `CLEAN`), colored on interactive terminals and always
-  plain when piped. `NO_COLOR`, `CLICOLOR`, and `CLICOLOR_FORCE` are
-  honored. `am show` content bytes are never decorated, so piping them
-  reproduces the file exactly.
-- Only `update` and `fetch` may access the network.
+The rest is read-only inspection:
+
+| Command | Purpose |
+|---|---|
+| `am ls` / `am ls INPUT[/PATH]` | configured outputs, or a browse of a locked input |
+| `am show [--rendered] OUTPUT` | an output's source, or its patched form |
+| `am status` | lock, manifest, and output health at a glance |
+| `am validate` | configuration and state consistency |
+
+Two commands leave the project untouched: `am fetch [INPUT]` fills the
+Git cache (the only other networked command), and `am render --out DIR`
+writes the rendered tree elsewhere — Markdown patches included, JSON
+patches excluded.
+
+Day to day:
+
+- Hand-edited managed files are conflicts; `sync` refuses without
+  `--force`.
+- Reports are aligned and colored on a terminal, plain when piped and
+  under `NO_COLOR`; `am show` content bytes are never decorated, so
+  piping them reproduces the file exactly.
 
 ## Configuration
 
