@@ -31,6 +31,21 @@ fn origin_url() -> Option<String> {
     (!url.is_empty()).then_some(url)
 }
 
+/// Derive the anonymous HTTPS form of a GitHub SSH origin, so a local
+/// smoke run covers both real transports. `None` when the origin is
+/// already HTTPS (the ref round trip covers it) or not a GitHub remote
+/// (no generic SSH-to-HTTPS mapping exists).
+fn https_url(origin: &str) -> Option<String> {
+    if origin.starts_with("https://") {
+        return None;
+    }
+    let rest = origin
+        .strip_prefix("git@github.com:")
+        .or_else(|| origin.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| origin.strip_prefix("ssh://github.com/"))?;
+    Some(format!("https://github.com/{rest}"))
+}
+
 fn self_config(url: &str, ref_or_rev: &str) -> String {
     format!(
         r#"{{
@@ -130,6 +145,33 @@ fn remote_rev_pin_fetches_by_commit_hash() {
 
     fixture.expect_ok(common::sync(false));
     assert!(fixture.exists(".am/readme.md"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+}
+
+#[test]
+#[ignore = "exercises the network against the published repository"]
+fn remote_https_round_trip() {
+    let Some(origin) = origin_url() else {
+        eprintln!("skipped: this checkout has no `origin` remote");
+        return;
+    };
+    let Some(url) = https_url(&origin) else {
+        eprintln!(
+            "skipped: origin is not a GitHub SSH remote \
+             (or is already HTTPS, covered by the ref round trip)"
+        );
+        return;
+    };
+    let fixture = Fixture::new();
+    fixture.config(&self_config(&url, r#""ref": "main""#));
+
+    fixture.expect_ok(common::update(None));
+    fixture.expect_ok(common::sync(false));
+    let readme = fixture
+        .read(".am/readme.md")
+        .expect("README output written");
+    assert!(readme.contains("# am"), "README: {readme}");
+    assert!(fixture.exists(".am/LICENSE"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
