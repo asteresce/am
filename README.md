@@ -115,9 +115,13 @@ outputs or state files.
 - **Git inputs** use system Git: `ref` or `rev` resolves to a full
   commit, which is shallow-fetched (`--depth 1`) into a bare repository
   cache outside the project (`$AM_CACHE_DIR`, else the XDG cache), and
-  read through `git ls-tree` and `git cat-file` without a checkout. The
-  locked commit and tree identity are verified before every read.
-  Symlinks and submodules are rejected.
+  read through `git ls-tree` and `git cat-file` without a checkout. Any
+  URL system Git understands is accepted: `https://`, `ssh://`,
+  scp-style `user@host:path`, and local paths. SSH runs in batch mode by
+  default (`ssh -oBatchMode=yes` unless `GIT_SSH_COMMAND` is set), so
+  keys must be non-interactive and host keys pre-trusted. The locked
+  commit and tree identity are verified before every read. Symlinks and
+  submodules are rejected.
 
 ## Verification
 
