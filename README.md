@@ -1,0 +1,135 @@
+# am
+
+`am` manages pinned filesystem and Git inputs and reconciles them into exact
+project-relative output paths. It supports verbatim copies, optional Markdown
+frontmatter patches, and JSON merge patches.
+
+## Build
+
+```bash
+cargo build
+```
+
+## Usage
+
+```text
+am init
+am update [INPUT]
+am fetch [INPUT]
+am ls
+am ls INPUT[/PATH]
+am show OUTPUT
+am show --rendered OUTPUT
+am validate
+am check
+am status
+am render --out DIR
+am sync [--force]
+```
+
+- `am init` writes a starter `am.json` into the current directory.
+- Every other command runs against the project root: the nearest ancestor
+  of the working directory containing `am.json`.
+- `am ls` lists configured outputs; `am ls INPUT[/PATH]` browses a
+  materialized input.
+- `am show OUTPUT` shows source bytes or a source directory listing;
+  `am show --rendered OUTPUT` shows the patched form.
+- `am check` reports pending changes read-only and exits `1` when
+  anything is pending; `am sync` applies them and rewrites `am.manifest`.
+  Hand-edited managed files are reported as conflicts and refuse to sync
+  without `--force`.
+- `am render --out DIR` writes the rendered tree (Markdown patches
+  included, JSON patches excluded) without touching the project.
+- Only `update` and `fetch` may access the network.
+
+## Configuration
+
+`am` is configured by an `am.json` file at the project root:
+
+```json
+{
+  "version": 1,
+  "patch": {
+    "markdown": { "sourceFrontmatter": true, "frontmatter": {} },
+    "json": []
+  },
+  "inputs": {
+    "project": { "type": "local", "path": "." },
+    "upstream": { "type": "git", "url": "https://github.com/example/project.git", "ref": "main" }
+  },
+  "outputs": {
+    "guide": {
+      "from": "upstream",
+      "path": "docs/guide.md",
+      "to": ".am/guide.md",
+      "patch": { "markdown": { "frontmatter": { "title": "Project guide" } } }
+    }
+  }
+}
+```
+
+General rules:
+
+- `path` is optional; omitting it selects the entire input.
+- `to` is an exact project-relative destination.
+- Source shape determines output shape: a file selection produces a file
+  output, a directory selection mirrors the directory.
+- Input and output names are stable identifiers.
+- Unknown keys and invalid paths fail loudly.
+
+### Markdown patches
+
+Frontmatter is a `---`-delimited block of flat `key: scalar` pairs at the
+top of a Markdown file. A file output patches the file itself; a directory
+output must name its entry with `entryFile`, which must end in `.md`. Every
+non-entry file is copied verbatim. A leading UTF-8 BOM and CRLF line
+endings in the entry are normalized. `sourceFrontmatter` (default `true`)
+keeps authored fields as the merge base; global frontmatter defaults merge
+next, then per-output values, which override global keys. Without
+`patch.markdown`, outputs are copied byte-for-byte.
+
+### JSON patches
+
+Each entry targets a project-relative file. Missing targets are created;
+existing targets must contain valid JSON. Objects merge recursively,
+arrays form a deterministic union, and scalars are replaced. Global
+patches apply first, then per-output patches in output-name order. Targets
+are never recorded in `am.manifest`, never deleted, and may not overlap
+outputs or state files.
+
+## State files
+
+- `am.lock` — resolved inputs; written only by `am update`.
+- `am.manifest` — owned outputs after Markdown patching; written only by
+  `am sync`. `am fetch` changes neither file.
+
+## Inputs
+
+- **Local inputs** select a directory of regular files. Relative paths
+  resolve from the project root. Every local input is locked with a
+  deterministic SHA-256 tree hash over sorted relative paths, file bytes,
+  and executable bits; empty directories are ignored and symlinks are
+  rejected. When a local input covers the project root, the tool's own
+  writes (state files, output destinations, JSON patch targets) are
+  excluded from the snapshot so the lock stays stable across `sync`.
+- **Git inputs** use system Git: `ref` or `rev` resolves to a full
+  commit, which is shallow-fetched (`--depth 1`) into a bare repository
+  cache outside the project (`$AM_CACHE_DIR`, else the XDG cache), and
+  read through `git ls-tree` and `git cat-file` without a checkout. The
+  locked commit and tree identity are verified before every read.
+  Symlinks and submodules are rejected.
+
+## Verification
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Tests use temporary directories and local Git repositories only; they
+never touch the network.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

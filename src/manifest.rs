@@ -1,0 +1,68 @@
+//! Typed model of `am.manifest`.
+//!
+//! Records owned outputs after Markdown patching. `sync` changes only
+//! `am.manifest`. JSON patch targets are never recorded here and never
+//! deleted.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+use anyhow::{Context as _, Result};
+
+/// `am.manifest` document: owned outputs after Markdown patching.
+pub type Manifest = Vec<ManifestOutput>;
+
+/// One owned output in the manifest.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestOutput {
+    /// Stable output name from the configuration.
+    pub output: String,
+    /// Exact project-relative destination.
+    pub path: String,
+    /// Every file owned by this output.
+    pub files: Vec<ManifestFile>,
+}
+
+/// One owned file inside a manifest output.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestFile {
+    /// Project-relative file path.
+    pub path: String,
+    /// `sha256:...` hash of the file bytes.
+    pub hash: String,
+    /// Whether the file is executable.
+    pub executable: bool,
+}
+
+/// The name of the manifest file at the project root.
+pub const MANIFEST_FILE: &str = "am.manifest";
+
+/// Path of the manifest file inside a project root.
+pub fn manifest_path(root: &Path) -> std::path::PathBuf {
+    root.join(MANIFEST_FILE)
+}
+
+/// Load the manifest, returning `None` when it does not exist.
+pub fn load(root: &Path) -> Result<Option<Manifest>> {
+    let path = manifest_path(root);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(err).with_context(|| format!("failed to read `{}`", path.display()));
+        }
+    };
+    let manifest: Manifest = serde_json::from_slice(&bytes)
+        .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+    Ok(Some(manifest))
+}
+
+/// Write the manifest atomically.
+pub fn save(root: &Path, manifest: &Manifest) -> Result<()> {
+    let mut json = serde_json::to_string_pretty(manifest)
+        .with_context(|| "failed to serialize am.manifest")?;
+    json.push('\n');
+    crate::fsx::write_atomic(&manifest_path(root), json.as_bytes(), false)
+}

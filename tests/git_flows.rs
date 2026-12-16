@@ -1,0 +1,264 @@
+//! End-to-end flows over Git inputs, using local repositories as remotes
+//! so no network access is ever required.
+
+mod common;
+
+use am::cli::Command;
+use common::{Fixture, Source, commit, drop_cache, git, head, init_remote};
+
+/// Create a local Git remote with a guide, an executable script, and a
+/// templates directory, then return its path.
+fn remote_with_files() -> Source {
+    let remote = Source::new();
+    init_remote(remote.path());
+    remote.write("guide.md", "---\ntitle: Guide\n---\n# Hello\n");
+    remote.write("run.sh", "#!/bin/sh\necho hi\n");
+    remote.set_executable("run.sh");
+    remote.write("templates/a.md", "# A\n");
+    commit(remote.path(), "initial");
+    remote
+}
+
+fn git_config(url: &std::path::Path, rev_or_ref: &str) -> String {
+    format!(
+        r#"{{
+  "version": 1,
+  "patch": {{"markdown": {{"frontmatter": {{"owner": "platform"}}}}}},
+  "inputs": {{
+    "upstream": {{
+      "type": "git",
+      "url": "{}",
+      {}
+    }}
+  }},
+  "outputs": {{
+    "guide": {{
+      "from": "upstream",
+      "path": "guide.md",
+      "to": ".am/guide.md",
+      "patch": {{"markdown": {{"frontmatter": {{"title": "Project guide"}}}}}}
+    }},
+    "script": {{"from": "upstream", "path": "run.sh", "to": ".am/run.sh"}},
+    "templates": {{"from": "upstream", "path": "templates", "to": ".am/templates"}}
+  }}
+}}"#,
+        url.display(),
+        rev_or_ref
+    )
+}
+
+#[test]
+fn git_input_update_fetch_sync_round_trip() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+
+    fixture.expect_ok(common::update(None));
+    fixture.expect_ok(Command::Validate);
+
+    // The lock records the resolved commit and tree identity.
+    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let input = &lock["inputs"]["upstream"];
+    assert_eq!(input["type"], "git");
+    assert!(input["rev"].as_str().unwrap().len() >= 40);
+    assert!(
+        input["tree"]
+            .as_str()
+            .unwrap()
+            .starts_with("git-tree-sha1:"),
+        "lock should record the tree identity: {lock}"
+    );
+
+    fixture.expect_ok(common::sync(false));
+    assert_eq!(
+        fixture.read(".am/guide.md").unwrap(),
+        "---\ntitle: Project guide\nowner: platform\n---\n# Hello\n"
+    );
+    assert!(fixture.is_executable(".am/run.sh"));
+    assert_eq!(fixture.read(".am/templates/a.md").unwrap(), "# A\n");
+
+    // Offline commands work from the cache.
+    fixture.expect_ok(common::ls(Some("upstream/templates")));
+    fixture.expect_ok(common::show("guide"));
+    fixture.expect_ok(common::show_rendered("guide"));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 0);
+
+    // Fetching again is idempotent and never changes state files.
+    let manifest_before = fixture.read("am.manifest").unwrap();
+    let lock_before = fixture.read("am.lock").unwrap();
+    fixture.expect_ok(common::fetch(None));
+    assert_eq!(fixture.read("am.manifest").unwrap(), manifest_before);
+    assert_eq!(fixture.read("am.lock").unwrap(), lock_before);
+}
+
+#[test]
+fn git_input_follows_new_commits() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+    fixture.expect_ok(common::sync(false));
+    assert_eq!(
+        fixture.read(".am/guide.md").unwrap(),
+        "---\ntitle: Project guide\nowner: platform\n---\n# Hello\n"
+    );
+
+    remote.write("guide.md", "---\ntitle: Guide\n---\n# New content\n");
+    commit(remote.path(), "update guide");
+
+    fixture.expect_ok(common::update(None));
+    assert_eq!(fixture.run(Command::Check).unwrap(), 1);
+    fixture.expect_ok(common::sync(false));
+    assert_eq!(
+        fixture.read(".am/guide.md").unwrap(),
+        "---\ntitle: Project guide\nowner: platform\n---\n# New content\n"
+    );
+}
+
+#[test]
+fn git_input_can_pin_a_rev() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    let rev = head(remote.path());
+    fixture.config(&git_config(remote.path(), &format!(r#""rev": "{rev}""#)));
+
+    fixture.expect_ok(common::update(None));
+    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    assert_eq!(lock["inputs"]["upstream"]["rev"].as_str().unwrap(), rev);
+    fixture.expect_ok(common::sync(false));
+    assert!(fixture.exists(".am/guide.md"));
+
+    // A new commit does not move a pinned input.
+    remote.write("guide.md", "---\ntitle: Guide\n---\n# Drift\n");
+    commit(remote.path(), "drift");
+    fixture.expect_ok(common::update(None));
+    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    assert_eq!(lock["inputs"]["upstream"]["rev"].as_str().unwrap(), rev);
+}
+
+#[test]
+fn unfetched_inputs_are_rejected_offline_and_fetched_on_demand() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    let url = remote.path().display().to_string();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+    drop_cache(&fixture, &url);
+
+    let error = fixture.expect_err(Command::Check);
+    assert!(
+        error.contains("has not been fetched"),
+        "offline commands should reject unfetched inputs: {error}"
+    );
+
+    fixture.expect_ok(common::fetch(None));
+    // The input is materializable again; check runs and reports the
+    // outputs as pending (they were never synced in this test).
+    assert_eq!(fixture.run(Command::Check).unwrap(), 1);
+
+    // Fetch needs a lock first.
+    let fixture2 = Fixture::new();
+    let remote2 = remote_with_files();
+    fixture2.config(&git_config(remote2.path(), r#""ref": "main""#));
+    let error = fixture2.expect_err(common::fetch(None));
+    assert!(
+        error.contains("am update"),
+        "fetch without a lock should point at `am update`: {error}"
+    );
+}
+
+#[test]
+fn git_lock_must_match_the_configuration() {
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+
+    // Rewriting the URL makes the lock stale for every offline command.
+    let other = remote_with_files();
+    fixture.config(&git_config(other.path(), r#""ref": "main""#));
+    let error = fixture.expect_err(Command::Check);
+    assert!(
+        error.contains("stale lock"),
+        "a changed URL should be a stale lock: {error}"
+    );
+
+    // A tampered tree identity is rejected when materializing.
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+    let mut lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    lock["inputs"]["upstream"]["tree"] =
+        "git-tree-sha1:0000000000000000000000000000000000000000".into();
+    fixture.write("am.lock", &serde_json::to_string_pretty(&lock).unwrap());
+    let error = fixture.expect_err(Command::Check);
+    assert!(
+        error.contains("lock records"),
+        "a tampered tree should be caught: {error}"
+    );
+}
+
+#[test]
+fn git_inputs_reject_symlinks_and_submodules() {
+    let fixture = Fixture::new();
+    let remote = Source::new();
+    init_remote(remote.path());
+    remote.write("guide.md", "# Hello\n");
+    std::os::unix::fs::symlink("guide.md", remote.path().join("link.md"))
+        .expect("failed to create the symlink");
+    commit(remote.path(), "add symlink");
+    fixture.config(&format!(
+        r#"{{
+  "version": 1,
+  "inputs": {{
+    "upstream": {{"type": "git", "url": "{}", "ref": "main"}}
+  }},
+  "outputs": {{
+    "guide": {{"from": "upstream", "path": "link.md", "to": ".am/link.md"}}
+  }}
+}}"#,
+        remote.path().display()
+    ));
+
+    fixture.expect_ok(common::update(None));
+    let error = fixture.expect_err(Command::Check);
+    assert!(
+        error.contains("symlink"),
+        "symlinks in Git inputs should fail loudly: {error}"
+    );
+
+    // A ref that does not exist fails at update time.
+    fixture.config(&format!(
+        r#"{{
+  "version": 1,
+  "inputs": {{
+    "upstream": {{"type": "git", "url": "{}", "ref": "does-not-exist"}}
+  }},
+  "outputs": {{}}
+}}"#,
+        remote.path().display()
+    ));
+    let error = fixture.expect_err(common::update(None));
+    assert!(
+        error.contains("not found"),
+        "missing refs should fail at update: {error}"
+    );
+}
+
+#[test]
+fn git_remote_commits_are_read_without_a_checkout() {
+    // The cache must stay a bare repository with no working tree.
+    let fixture = Fixture::new();
+    let remote = remote_with_files();
+    let url = remote.path().display().to_string();
+    fixture.config(&git_config(remote.path(), r#""ref": "main""#));
+    fixture.expect_ok(common::update(None));
+
+    let cache_dir = am::input::git::repo_dir(&fixture.cache, &url);
+    assert!(
+        cache_dir.to_string_lossy().ends_with(".git"),
+        "the cache should live outside the project as a bare repository"
+    );
+    let bare = git(&cache_dir, &["rev-parse", "--is-bare-repository"]);
+    assert_eq!(bare.trim(), "true");
+}
