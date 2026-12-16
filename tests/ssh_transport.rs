@@ -73,7 +73,7 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
         )
     };
 
-    // The scp-style URL form, as GitHub SSH remotes use it.
+    // The scp-style `user@host:path` URL form.
     let scp_url = format!("git@localhost:{}", remote.path().display());
     fixture.config(&config(&scp_url));
     fixture.expect_ok(common::update(None));
