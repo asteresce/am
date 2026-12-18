@@ -6,7 +6,7 @@
 //!
 //! - Color is decoration, never information: with color disabled the
 //!   output is byte-identical, and every line reads fully in plain text.
-//! - Content bytes are sacred: `am show` and `am render` file output
+//! - Content bytes are sacred: `tack show` and `tack render` file output
 //!   never pass through this module.
 //!
 //! Color decisions follow the ecosystem signals — `NO_COLOR`,
@@ -252,7 +252,7 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
                 style: Style::Yellow,
                 dest: format!("{}/", output.to),
                 reason: format!(
-                    "{locals} locally added file(s) kept · `am sync --force` removes them"
+                    "{locals} locally added file(s) kept · `tack sync --force` removes them"
                 ),
             });
         }
@@ -327,10 +327,10 @@ pub fn render_check(report: &Report, palette: &Palette) -> String {
         if conflict_count > 0 {
             palette.paint(
                 Style::BoldRed,
-                &format!("{text} — resolve, then `am sync`, or `am sync --force`"),
+                &format!("{text} — resolve, then `tack sync`, or `tack sync --force`"),
             )
         } else {
-            palette.paint(Style::BoldYellow, &format!("{text} — run `am sync`"))
+            palette.paint(Style::BoldYellow, &format!("{text} — run `tack sync`"))
         }
     };
     out.push_str(&verdict);
@@ -391,7 +391,7 @@ pub fn render_status(data: &StatusData, palette: &Palette) -> String {
 
     out.push_str(&format!("{:<8} ", "lock"));
     out.push_str(&match &data.lock {
-        LockView::Missing => palette.paint(Style::Yellow, "missing (run `am update`)"),
+        LockView::Missing => palette.paint(Style::Yellow, "missing (run `tack update`)"),
         LockView::Fresh(count) => palette.paint(Style::Green, &format!("fresh · {count} input(s)")),
         LockView::Stale(problem) => palette.paint(Style::Yellow, &format!("stale ({problem})")),
     });
@@ -606,7 +606,7 @@ pub fn render_sync_summary(summary: &SyncSummary, palette: &Palette) -> String {
     }
 }
 
-/// Render the structured conflict refusal for `am sync` without
+/// Render the structured conflict refusal for `tack sync` without
 /// `--force`. The caller prints it as an error; only the `error:`
 /// prefix carries color.
 pub fn render_conflicts(conflicts: &[(String, String)]) -> String {
@@ -619,7 +619,7 @@ pub fn render_conflicts(conflicts: &[(String, String)]) -> String {
     for (dest, reason) in conflicts {
         out.push_str(&format!("  {dest:<width$}  {reason}\n"));
     }
-    out.push_str("\nresolve the edits, or run: am sync --force");
+    out.push_str("\nresolve the edits, or run: tack sync --force");
     out
 }
 
@@ -659,7 +659,7 @@ mod tests {
         let files: Vec<FileReport> = actions
             .iter()
             .map(|action| FileReport {
-                dest: ".am/guide.md".to_string(),
+                dest: ".tack/guide.md".to_string(),
                 planned: None,
                 action: action.clone(),
             })
@@ -667,7 +667,7 @@ mod tests {
         let mut report = Report {
             outputs: vec![OutputReport {
                 name: "guide".to_string(),
-                to: ".am/guide.md".to_string(),
+                to: ".tack/guide.md".to_string(),
                 is_file_output: true,
                 files,
             }],
@@ -676,9 +676,9 @@ mod tests {
         if orphan {
             report.orphans.push(OrphanReport {
                 name: "old".to_string(),
-                path: ".am/old".to_string(),
+                path: ".tack/old".to_string(),
                 files: vec![FileReport {
-                    dest: ".am/old/a.md".to_string(),
+                    dest: ".tack/old/a.md".to_string(),
                     planned: None,
                     action: Action::Remove {
                         reason: "dropped output",
@@ -713,11 +713,11 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "PENDING  .am/guide.md       new file\n\
-             REMOVE   .am/old/           dropped output `old` · 1 file(s)\n\
+            "PENDING  .tack/guide.md     new file\n\
+             REMOVE   .tack/old/         dropped output `old` · 1 file(s)\n\
              JSON     cfg/settings.json  will create\n\
              \n\
-             1 pending · 1 orphan(s) · 1 JSON change(s) — run `am sync`\n"
+             1 pending · 1 orphan(s) · 1 JSON change(s) — run `tack sync`\n"
         );
     }
 
@@ -726,16 +726,16 @@ mod tests {
         let mut report = report_with(vec![Action::Clean], false, false);
         let output = &mut report.outputs[0];
         output.is_file_output = false;
-        output.to = ".am/templates".to_string();
+        output.to = ".tack/templates".to_string();
         output.files.push(FileReport {
-            dest: ".am/templates/gone.md".to_string(),
+            dest: ".tack/templates/gone.md".to_string(),
             planned: None,
             action: Action::Remove {
                 reason: "removed upstream",
             },
         });
         output.files.push(FileReport {
-            dest: ".am/templates/notes.txt".to_string(),
+            dest: ".tack/templates/notes.txt".to_string(),
             planned: None,
             action: Action::Local {
                 reason: "locally added inside a managed directory output",
@@ -744,11 +744,11 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "REMOVE   .am/templates/  1 file(s) removed upstream\n\
-             LOCAL    .am/templates/  1 locally added file(s) kept · `am sync --force` removes them\n\
-             CLEAN                    1 file(s) up to date\n\
+            "REMOVE   .tack/templates/  1 file(s) removed upstream\n\
+             LOCAL    .tack/templates/  1 locally added file(s) kept · `tack sync --force` removes them\n\
+             CLEAN                      1 file(s) up to date\n\
              \n\
-             1 locally added file(s) kept — run `am sync`\n"
+             1 locally added file(s) kept — run `tack sync`\n"
         );
     }
 
@@ -767,7 +767,7 @@ mod tests {
             "JSON     cfg/state.json  update pending · mode: \"loose\" -> \"strict\"\n\
              CLEAN                    1 file(s) up to date\n\
              \n\
-             1 JSON change(s) — run `am sync`\n"
+             1 JSON change(s) — run `tack sync`\n"
         );
     }
 
@@ -783,9 +783,9 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "CONFLICT .am/guide.md  managed file was hand-edited\n\
+            "CONFLICT .tack/guide.md  managed file was hand-edited\n\
              \n\
-             1 conflict(s) — resolve, then `am sync`, or `am sync --force`\n"
+             1 conflict(s) — resolve, then `tack sync`, or `tack sync --force`\n"
         );
     }
 
@@ -851,15 +851,15 @@ mod tests {
             root: PathBuf::from("/tmp/p"),
             lock: LockView::Missing,
             manifest: None,
-            outputs: OutputsView::Unknown("lock is not fresh — run `am update`".into()),
+            outputs: OutputsView::Unknown("lock is not fresh — run `tack update`".into()),
         };
         let rendered = render_status(&data, &Palette::plain());
         assert_eq!(
             rendered,
             "project  /tmp/p\n\
-             lock     missing (run `am update`)\n\
+             lock     missing (run `tack update`)\n\
              manifest missing\n\
-             outputs  unavailable · lock is not fresh — run `am update`\n"
+             outputs  unavailable · lock is not fresh — run `tack update`\n"
         );
     }
 
@@ -882,21 +882,21 @@ mod tests {
     fn conflicts_align_the_reason_column() {
         let rendered = render_conflicts(&[
             (
-                ".am/guide.md".to_string(),
+                ".tack/guide.md".to_string(),
                 "managed file was hand-edited".to_string(),
             ),
             (
-                ".am/old/notes.md".to_string(),
+                ".tack/old/notes.md".to_string(),
                 "hand-edited while source also changed".to_string(),
             ),
         ]);
         let expected = concat!(
             "refusing to overwrite hand edits without --force\n",
             "\n",
-            "  .am/guide.md      managed file was hand-edited\n",
-            "  .am/old/notes.md  hand-edited while source also changed\n",
+            "  .tack/guide.md      managed file was hand-edited\n",
+            "  .tack/old/notes.md  hand-edited while source also changed\n",
             "\n",
-            "resolve the edits, or run: am sync --force",
+            "resolve the edits, or run: tack sync --force",
         );
         assert_eq!(rendered, expected);
     }

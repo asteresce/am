@@ -34,14 +34,14 @@ jobs:
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: pack
         run: |
-          dir="am-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          dir="tack-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$dir"
-          cp "target/${{ matrix.target }}/release/am" "$dir/"
+          cp "target/${{ matrix.target }}/release/tack" "$dir/"
           tar czf "$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: am-*.tar.gz
+          path: tack-*.tar.gz
 
   publish:
     name: publish the release
@@ -55,29 +55,29 @@ jobs:
       - name: checksum
         run: |
           cd dist
-          sha256sum am-*.tar.gz > SHA256SUMS.txt
+          sha256sum tack-*.tar.gz > SHA256SUMS.txt
       - name: release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/am-*.tar.gz
+            dist/tack-*.tar.gz
             dist/SHA256SUMS.txt
           generate_release_notes: true
           body: |
             ## Install
 
             Download the archive for your platform, verify it against
-            `SHA256SUMS.txt`, and put `am` on your `PATH`:
+            `SHA256SUMS.txt`, and put `tack` on your `PATH`:
 
             ```bash
-            tar xzf am-${GITHUB_REF_NAME}-<target>.tar.gz
-            sudo install -m 755 "am-${GITHUB_REF_NAME}-<target>/am" /usr/local/bin/am
-            am --version
+            tar xzf "tack-${{ github.ref_name }}-<target>.tar.gz"
+            sudo install -m 755 "tack-${{ github.ref_name }}-<target>/tack" /usr/local/bin/tack
+            tack --version
             ```
 
             Supported platforms: Linux (x86_64, aarch64) and macOS
             (x86_64, aarch64). Alternatively, build from source:
 
             ```bash
-            cargo install --locked --git https://github.com/asteresce/am --tag ${GITHUB_REF_NAME}
+            cargo install --locked --git https://github.com/asteresce/tack --tag ${{ github.ref_name }}
             ```

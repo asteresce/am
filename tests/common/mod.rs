@@ -9,12 +9,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 
-use am::cli::Command;
-use am::commands::{self, Options};
+use tack::cli::Command;
+use tack::commands::{self, Options};
 
 /// A throwaway project with its own Git cache.
 pub struct Fixture {
-    /// Project root containing `am.json`.
+    /// Project root containing `tack.json`.
     pub root: PathBuf,
     /// Isolated Git cache root.
     pub cache: PathBuf,
@@ -51,9 +51,9 @@ impl Fixture {
         path
     }
 
-    /// Install an `am.json` configuration.
+    /// Install an `tack.json` configuration.
     pub fn config(&self, json: &str) {
-        self.write("am.json", json);
+        self.write("tack.json", json);
     }
 
     /// Read a project-relative file, `None` when it does not exist.
@@ -93,7 +93,7 @@ impl Fixture {
             &Options {
                 root: self.root.clone(),
                 cache_root: self.cache.clone(),
-                palette: am::ui::Palette::plain(),
+                palette: tack::ui::Palette::plain(),
             },
         )
     }
@@ -164,10 +164,10 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     let output = Process::new("git")
         .current_dir(dir)
         .args(args)
-        .env("GIT_AUTHOR_NAME", "am-test")
-        .env("GIT_AUTHOR_EMAIL", "am-test@example.invalid")
-        .env("GIT_COMMITTER_NAME", "am-test")
-        .env("GIT_COMMITTER_EMAIL", "am-test@example.invalid")
+        .env("GIT_AUTHOR_NAME", "tack-test")
+        .env("GIT_AUTHOR_EMAIL", "tack-test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "tack-test")
+        .env("GIT_COMMITTER_EMAIL", "tack-test@example.invalid")
         .output()
         .expect("failed to run git");
     assert!(
@@ -207,34 +207,34 @@ pub fn head(dir: &Path) -> String {
 
 /// Delete the cached repository of a URL so the input looks unfetched.
 pub fn drop_cache(fixture: &Fixture, url: &str) {
-    let dir = am::input::git::repo_dir(&fixture.cache, url);
+    let dir = tack::input::git::repo_dir(&fixture.cache, url);
     if dir.exists() {
         fs::remove_dir_all(dir).expect("failed to drop the cached repository");
     }
 }
 
-/// `am update` for one input or all of them.
+/// `tack update` for one input or all of them.
 pub fn update(input: Option<&str>) -> Command {
     Command::Update {
         input: input.map(str::to_string),
     }
 }
 
-/// `am fetch` for one input or all of them.
+/// `tack fetch` for one input or all of them.
 pub fn fetch(input: Option<&str>) -> Command {
     Command::Fetch {
         input: input.map(str::to_string),
     }
 }
 
-/// `am ls` over outputs, or a browse of `INPUT[/PATH]`.
+/// `tack ls` over outputs, or a browse of `INPUT[/PATH]`.
 pub fn ls(target: Option<&str>) -> Command {
     Command::Ls {
         target: target.map(str::to_string),
     }
 }
 
-/// `am show OUTPUT` over source bytes.
+/// `tack show OUTPUT` over source bytes.
 pub fn show(output: &str) -> Command {
     Command::Show {
         rendered: false,
@@ -242,7 +242,7 @@ pub fn show(output: &str) -> Command {
     }
 }
 
-/// `am show --rendered OUTPUT` over patched bytes.
+/// `tack show --rendered OUTPUT` over patched bytes.
 pub fn show_rendered(output: &str) -> Command {
     Command::Show {
         rendered: true,
@@ -250,14 +250,14 @@ pub fn show_rendered(output: &str) -> Command {
     }
 }
 
-/// `am render --out DIR`.
+/// `tack render --out DIR`.
 pub fn render(out: &Path) -> Command {
     Command::Render {
         out: out.to_path_buf(),
     }
 }
 
-/// `am sync`, optionally forced.
+/// `tack sync`, optionally forced.
 pub fn sync(force: bool) -> Command {
     Command::Sync { force }
 }

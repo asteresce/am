@@ -1,4 +1,4 @@
-//! Typed model of the `am` configuration file.
+//! Typed model of the `tack` configuration file.
 //!
 //! Every struct uses `#[serde(deny_unknown_fields)]` so that unknown keys
 //! fail loudly, and every identifier-keyed map is a [`UniqueMap`] so that
@@ -17,8 +17,8 @@ use std::ops::{Deref, DerefMut};
 /// A [`BTreeMap`] that rejects duplicate keys while deserializing.
 ///
 /// serde's derived struct handling already fails on repeated fields, but
-/// plain maps silently keep the last occurrence. Names in `am.json` and
-/// `am.lock` are stable identifiers, so a repeated key is a mistake that
+/// plain maps silently keep the last occurrence. Names in `tack.json` and
+/// `tack.lock` are stable identifiers, so a repeated key is a mistake that
 /// must fail loudly instead of shadowing an entry.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
@@ -91,7 +91,7 @@ where
     }
 }
 
-/// Top-level `am` configuration document.
+/// Top-level `tack` configuration document.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -107,7 +107,7 @@ pub struct Config {
 }
 
 /// The name of the configuration file at the project root.
-pub const CONFIG_FILE: &str = "am.json";
+pub const CONFIG_FILE: &str = "tack.json";
 
 /// Global patch defaults applied to project-owned files and opted-in outputs.
 #[derive(Debug, Default, Deserialize, Serialize)]

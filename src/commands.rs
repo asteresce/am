@@ -1,6 +1,6 @@
 //! Command implementations.
 //!
-//! Every command operates on a project root containing `am.json`. Only
+//! Every command operates on a project root containing `tack.json`. Only
 //! `update` and `fetch` may access the network; everything else works
 //! offline from the lock and the repository cache.
 
@@ -19,7 +19,7 @@ use crate::ui;
 
 /// Runtime options shared by every command.
 pub struct Options {
-    /// Project root: the directory containing `am.json`.
+    /// Project root: the directory containing `tack.json`.
     pub root: PathBuf,
     /// Git repository cache root.
     pub cache_root: PathBuf,
@@ -28,7 +28,7 @@ pub struct Options {
 }
 
 /// Find the project root: the nearest ancestor of `start` containing
-/// `am.json`.
+/// `tack.json`.
 pub fn find_root(start: &Path) -> Result<PathBuf> {
     let mut current = Some(start);
     while let Some(dir) = current {
@@ -38,7 +38,7 @@ pub fn find_root(start: &Path) -> Result<PathBuf> {
         current = dir.parent();
     }
     bail!(
-        "no `{CONFIG_FILE}` found in `{}` or any of its parents; run `am init`",
+        "no `{CONFIG_FILE}` found in `{}` or any of its parents; run `tack init`",
         start.display()
     );
 }
@@ -66,7 +66,7 @@ fn load_config(root: &Path) -> Result<Config> {
     Ok(config)
 }
 
-/// `am init`: create a starter configuration.
+/// `tack init`: create a starter configuration.
 fn init(options: &Options) -> Result<i32> {
     let path = Config::path(&options.root);
     ensure!(
@@ -94,7 +94,7 @@ fn init(options: &Options) -> Result<i32> {
     Ok(0)
 }
 
-/// `am update [INPUT]`: resolve inputs and rewrite `am.lock`.
+/// `tack update [INPUT]`: resolve inputs and rewrite `tack.lock`.
 fn update(options: &Options, input: Option<&str>) -> Result<i32> {
     let root = &options.root;
     let _guard = crate::guard::Guard::project(root)?;
@@ -106,7 +106,7 @@ fn update(options: &Options, input: Option<&str>) -> Result<i32> {
             ensure!(config.inputs.contains_key(name), "unknown input `{name}`");
             if existing.is_none() {
                 bail!(
-                    "no `{}` yet; run `am update` without arguments first",
+                    "no `{}` yet; run `tack update` without arguments first",
                     crate::lock::LOCK_FILE
                 );
             }
@@ -167,7 +167,7 @@ fn update(options: &Options, input: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
-/// `am fetch [INPUT]`: populate the repository cache without changing
+/// `tack fetch [INPUT]`: populate the repository cache without changing
 /// state files.
 fn fetch(options: &Options, input: Option<&str>) -> Result<i32> {
     let root = &options.root;
@@ -179,10 +179,14 @@ fn fetch(options: &Options, input: Option<&str>) -> Result<i32> {
             vec![name.to_string()]
         }
     };
-    let lock = LockFile::load(root)?
-        .with_context(|| format!("no `{}` yet; run `am update` first", crate::lock::LOCK_FILE))?;
+    let lock = LockFile::load(root)?.with_context(|| {
+        format!(
+            "no `{}` yet; run `tack update` first",
+            crate::lock::LOCK_FILE
+        )
+    })?;
     if let Some(problem) = lock.staleness(&config) {
-        bail!("stale lock: {problem}; run `am update`");
+        bail!("stale lock: {problem}; run `tack update`");
     }
     for name in &names {
         fetch_one(options, &config, &lock, name)?;
@@ -207,7 +211,7 @@ fn fetch_one(options: &Options, config: &Config, lock: &LockFile, name: &str) ->
             ensure!(
                 snapshot.tree == *tree,
                 "local input `{name}` changed since it was locked (locked {tree}, found {}); \
-                 run `am update`",
+                 run `tack update`",
                 snapshot.tree
             );
         }
@@ -227,18 +231,18 @@ fn fetch_one(options: &Options, config: &Config, lock: &LockFile, name: &str) ->
             ensure!(
                 found == expected,
                 "cached commit `{rev}` has tree `{found}` but the lock records `{expected}`; \
-                 run `am update`"
+                 run `tack update`"
             );
         }
         (crate::config::Input::Local { .. }, LockedInput::Git { .. })
         | (crate::config::Input::Git { .. }, LockedInput::Local { .. }) => {
-            bail!("input `{name}` changed type since it was locked; run `am update`");
+            bail!("input `{name}` changed type since it was locked; run `tack update`");
         }
     }
     Ok(())
 }
 
-/// `am ls`: list configured outputs, or browse a materialized input as
+/// `tack ls`: list configured outputs, or browse a materialized input as
 /// `INPUT[/PATH]`.
 fn ls(options: &Options, target: Option<&str>) -> Result<i32> {
     let root = &options.root;
@@ -270,7 +274,7 @@ fn ls(options: &Options, target: Option<&str>) -> Result<i32> {
     }
 }
 
-/// `am show [--rendered] OUTPUT`: show source bytes or patched output
+/// `tack show [--rendered] OUTPUT`: show source bytes or patched output
 /// bytes; directory shapes list their contents.
 fn show(options: &Options, rendered: bool, output_name: &str) -> Result<i32> {
     let root = &options.root;
@@ -330,7 +334,7 @@ fn show(options: &Options, rendered: bool, output_name: &str) -> Result<i32> {
     Ok(0)
 }
 
-/// `am validate`: check the configuration, the lock, and that every
+/// `tack validate`: check the configuration, the lock, and that every
 /// input can be materialized offline.
 fn validate(options: &Options) -> Result<i32> {
     let root = &options.root;
@@ -341,9 +345,9 @@ fn validate(options: &Options) -> Result<i32> {
         return Ok(0);
     }
     let lock = LockFile::load(root)?
-        .with_context(|| format!("no `{}` yet; run `am update`", crate::lock::LOCK_FILE))?;
+        .with_context(|| format!("no `{}` yet; run `tack update`", crate::lock::LOCK_FILE))?;
     if let Some(problem) = lock.staleness(&config) {
-        bail!("stale lock: {problem}; run `am update`");
+        bail!("stale lock: {problem}; run `tack update`");
     }
     let exclusions = Exclusions::from_config(&config);
     for (name, input) in config.inputs.iter() {
@@ -362,7 +366,7 @@ fn validate(options: &Options) -> Result<i32> {
     Ok(0)
 }
 
-/// `am check`: report pending changes without writing anything.
+/// `tack check`: report pending changes without writing anything.
 fn check(options: &Options) -> Result<i32> {
     let root = &options.root;
     let prepared = Prepared::new(root, &options.cache_root)?;
@@ -374,7 +378,7 @@ fn check(options: &Options) -> Result<i32> {
     Ok(if report.is_clean() { 0 } else { 1 })
 }
 
-/// `am status`: summarize lock, manifest, and output state.
+/// `tack status`: summarize lock, manifest, and output state.
 fn status(options: &Options) -> Result<i32> {
     let root = &options.root;
     let config = load_config(root)?;
@@ -435,7 +439,7 @@ fn status(options: &Options) -> Result<i32> {
                 Err(err) => ui::OutputsView::Unknown(format!("{err:#}")),
             }
         }
-        _ => ui::OutputsView::Unknown("lock is not fresh — run `am update`".into()),
+        _ => ui::OutputsView::Unknown("lock is not fresh — run `tack update`".into()),
     };
     let data = ui::StatusData {
         root: root.clone(),
@@ -447,7 +451,7 @@ fn status(options: &Options) -> Result<i32> {
     Ok(0)
 }
 
-/// `am render --out DIR`: write the rendered tree without touching the
+/// `tack render --out DIR`: write the rendered tree without touching the
 /// project. JSON patches are excluded because they merge into
 /// project-owned files rather than owned outputs. The destination
 /// directory is the trust boundary: no component below it may be a
@@ -477,7 +481,7 @@ fn render(options: &Options, out: &Path) -> Result<i32> {
     Ok(0)
 }
 
-/// `am sync [--force]`: apply pending changes and rewrite the manifest.
+/// `tack sync [--force]`: apply pending changes and rewrite the manifest.
 fn sync(options: &Options, force: bool) -> Result<i32> {
     let root = &options.root;
     let _guard = crate::guard::Guard::project(root)?;

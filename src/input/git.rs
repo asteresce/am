@@ -17,20 +17,20 @@ use super::{Snapshot, SnapshotFile};
 /// The `git-tree-sha1:` prefix used in lock files.
 pub const TREE_PREFIX: &str = "git-tree-sha1:";
 
-/// Resolve the cache root: `$AM_CACHE_DIR`, else `$XDG_CACHE_HOME/am`, else
-/// `$HOME/.cache/am`.
+/// Resolve the cache root: `$TACK_CACHE_DIR`, else `$XDG_CACHE_HOME/tack`, else
+/// `$HOME/.cache/tack`.
 pub fn default_cache_root() -> PathBuf {
-    if let Ok(dir) = std::env::var("AM_CACHE_DIR") {
+    if let Ok(dir) = std::env::var("TACK_CACHE_DIR") {
         return PathBuf::from(dir);
     }
     let base = match std::env::var("XDG_CACHE_HOME") {
         Ok(dir) => PathBuf::from(dir),
         Err(_) => match std::env::var("HOME") {
             Ok(home) => PathBuf::from(home).join(".cache"),
-            Err(_) => return std::env::temp_dir().join("am-cache"),
+            Err(_) => return std::env::temp_dir().join("tack-cache"),
         },
     };
-    base.join("am")
+    base.join("tack")
 }
 
 /// The cache repository directory for a URL.
@@ -162,9 +162,9 @@ pub fn fetch(git_dir: &Path, url: &str, target: &str) -> Result<()> {
     pin(git_dir, &rev_parse(git_dir, "FETCH_HEAD^{commit}")?)
 }
 
-/// Pin a commit under `refs/am/`, idempotently.
+/// Pin a commit under `refs/tack/`, idempotently.
 pub fn pin(git_dir: &Path, commit: &str) -> Result<()> {
-    let pin = format!("refs/am/{commit}");
+    let pin = format!("refs/tack/{commit}");
     check(
         git(Some(git_dir), &["update-ref", &pin, commit])?,
         format_args!("pinning the fetched commit as `{pin}`"),
@@ -234,7 +234,7 @@ pub fn snapshot(git_dir: &Path, rev: &str, locked_tree: &str) -> Result<Snapshot
     ensure!(
         tree == expected,
         "commit `{rev}` has tree `{tree}` but the lock records `{expected}`; \
-         run `am update` to re-resolve the input"
+         run `tack update` to re-resolve the input"
     );
 
     let output = check(

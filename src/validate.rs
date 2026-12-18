@@ -18,7 +18,11 @@ use crate::paths::{is_within, validate_local_input_path, validate_rel};
 
 /// State files at the project root that outputs and JSON patches may never
 /// overlap.
-pub const STATE_FILES: [&str; 3] = ["am.json", "am.lock", "am.manifest"];
+pub const STATE_FILES: [&str; 3] = [
+    crate::config::CONFIG_FILE,
+    crate::lock::LOCK_FILE,
+    crate::manifest::MANIFEST_FILE,
+];
 
 /// Validate the whole configuration statically.
 pub fn validate_config(cfg: &Config, root: &Path) -> Result<()> {

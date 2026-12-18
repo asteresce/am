@@ -2,7 +2,7 @@
 
 //! SSH-style input URLs, tested offline through a transport shim.
 //!
-//! `am` delegates transport to system Git, so what needs proving here is
+//! `tack` delegates transport to system Git, so what needs proving here is
 //! the engine's own handling of SSH URLs: ref resolution through
 //! `git ls-remote`, shallow fetch by commit hash, and propagation of
 //! `GIT_SSH_COMMAND`. Instead of a real sshd, `GIT_SSH_COMMAND` points at
@@ -16,8 +16,8 @@
 
 mod common;
 
-use am::cli::Command;
 use common::{Fixture, Source, commit, drop_cache, init_remote};
+use tack::cli::Command;
 
 /// The fake `ssh`: answer `git-upload-pack` / `git-receive-pack` locally.
 const SHIM: &str = r#"#!/bin/sh
@@ -68,8 +68,8 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     "self": {{"type": "git", "url": "{url}", "ref": "main"}}
   }},
   "outputs": {{
-    "guide": {{"from": "self", "path": "guide.md", "to": ".am/guide.md"}},
-    "script": {{"from": "self", "path": "run.sh", "to": ".am/run.sh"}}
+    "guide": {{"from": "self", "path": "guide.md", "to": ".tack/guide.md"}},
+    "script": {{"from": "self", "path": "run.sh", "to": ".tack/run.sh"}}
   }}
 }}"#
         )
@@ -79,7 +79,8 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     let scp_url = format!("git@localhost:{}", remote.path().display());
     fixture.config(&config(&scp_url));
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     assert!(
         lock["inputs"]["self"]["tree"]
             .as_str()
@@ -88,17 +89,17 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     );
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".am/guide.md").unwrap(),
+        fixture.read(".tack/guide.md").unwrap(),
         "---\ntitle: Guide\n---\n# Hello\n"
     );
-    assert!(fixture.is_executable(".am/run.sh"));
+    assert!(fixture.is_executable(".tack/run.sh"));
 
     // fetch re-acquires the locked commit through the shim after the
     // cache is dropped, without touching state files.
     drop_cache(&fixture, &scp_url);
-    let lock_before = fixture.read("am.lock").unwrap();
+    let lock_before = fixture.read("tack.lock").unwrap();
     fixture.expect_ok(common::fetch(None));
-    assert_eq!(fixture.read("am.lock").unwrap(), lock_before);
+    assert_eq!(fixture.read("tack.lock").unwrap(), lock_before);
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // The ssh:// URL form is a different input identity: the lock goes

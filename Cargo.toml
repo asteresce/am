@@ -1,11 +1,18 @@
 [package]
-name = "am"
-version = "0.2.0"
+name = "tack-cli"
+version = "0.3.0"
 edition = "2024"
-description = "Asset Manager (am): pinned filesystem and Git inputs reconciled into exact project-relative output paths"
-repository = "https://github.com/asteresce/am"
+description = "tack: pinned filesystem and Git inputs reconciled into exact project-relative output paths"
+repository = "https://github.com/asteresce/tack"
 license = "MIT"
 readme = "README.md"
+
+[lib]
+name = "tack"
+
+[[bin]]
+name = "tack"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

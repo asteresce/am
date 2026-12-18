@@ -12,10 +12,10 @@
 
 mod common;
 
-use am::cli::Command;
 use common::{Fixture, Source};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+use tack::cli::Command;
 
 /// Whether the process can bypass directory permissions; when true the
 /// permission-based failure injections cannot hold.
@@ -65,7 +65,7 @@ fn write_failure_midway_recovers() {
     }
     let fixture = Fixture::new();
     let source = two_file_source();
-    fixture.config(&two_output_config(source.path(), ".am/a.md", "ro/b.md"));
+    fixture.config(&two_output_config(source.path(), ".tack/a.md", "ro/b.md"));
     fixture.expect_ok(common::update(None));
     fs::create_dir_all(fixture.root.join("ro")).unwrap();
     set_writable(&fixture.root.join("ro"), false);
@@ -76,7 +76,7 @@ fn write_failure_midway_recovers() {
         error.contains("failed to create") || error.contains("failed to move"),
         "sync should fail at the unwritable destination: {error}"
     );
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\n");
     assert!(!fixture.exists("ro/b.md"));
 
     // check reports exactly the remaining work: file a is on disk but
@@ -88,7 +88,7 @@ fn write_failure_midway_recovers() {
     fixture.expect_ok(common::sync(false));
     assert_eq!(fixture.read("ro/b.md").unwrap(), "# B\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
-    let manifest = fixture.read("am.manifest").unwrap();
+    let manifest = fixture.read("tack.manifest").unwrap();
     assert!(manifest.contains("ro/b.md"), "manifest: {manifest}");
 }
 
@@ -117,18 +117,18 @@ fn removal_failure_during_orphan_cleanup_recovers() {
     let source = two_file_source();
     fixture.config(&two_output_config(
         source.path(),
-        ".am/a.md",
-        ".am/other/b.md",
+        ".tack/a.md",
+        ".tack/other/b.md",
     ));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".am/other/b.md"));
+    assert!(fixture.exists(".tack/other/b.md"));
 
     // Drop output `b`, then make its directory read-only: cleanup now
     // fails after the sync has committed to removing the orphan.
-    fixture.config(&one_output_config(source.path(), ".am/a.md"));
+    fixture.config(&one_output_config(source.path(), ".tack/a.md"));
     fixture.expect_ok(common::update(None));
-    set_writable(&fixture.root.join(".am/other"), false);
+    set_writable(&fixture.root.join(".tack/other"), false);
 
     let error = fixture.expect_err(common::sync(false));
     assert!(
@@ -136,13 +136,13 @@ fn removal_failure_during_orphan_cleanup_recovers() {
         "orphan cleanup should fail loudly: {error}"
     );
     // The surviving output and the orphan are both untouched.
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\n");
-    assert!(fixture.exists(".am/other/b.md"));
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\n");
+    assert!(fixture.exists(".tack/other/b.md"));
 
     // Recovery: restore permissions and sync again.
-    set_writable(&fixture.root.join(".am/other"), true);
+    set_writable(&fixture.root.join(".tack/other"), true);
     fixture.expect_ok(common::sync(false));
-    assert!(!fixture.exists(".am/other/b.md"));
+    assert!(!fixture.exists(".tack/other/b.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -164,7 +164,7 @@ fn json_write_failure_after_outputs_recovers() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".am/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -179,7 +179,7 @@ fn json_write_failure_after_outputs_recovers() {
         error.contains("failed to create") || error.contains("failed to move"),
         "sync should fail at the JSON target: {error}"
     );
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\n");
     assert!(!fixture.exists("cfg/settings.json"));
 
     // The manifest was not rewritten: check still sees the written
@@ -203,11 +203,15 @@ fn manifest_write_failure_after_outputs_recovers() {
     }
     let fixture = Fixture::new();
     let source = two_file_source();
-    fixture.config(&two_output_config(source.path(), ".am/a.md", ".am/b.md"));
+    fixture.config(&two_output_config(
+        source.path(),
+        ".tack/a.md",
+        ".tack/b.md",
+    ));
     fixture.expect_ok(common::update(None));
     // The output subdirectory must already exist and stay writable;
     // only the manifest at the project root becomes unwritable.
-    fs::create_dir_all(fixture.root.join(".am")).unwrap();
+    fs::create_dir_all(fixture.root.join(".tack")).unwrap();
     set_writable(&fixture.root, false);
 
     // Outputs land inside writable subdirectories, but the manifest at
@@ -217,9 +221,9 @@ fn manifest_write_failure_after_outputs_recovers() {
         error.contains("failed to create") || error.contains("failed to move"),
         "sync should fail at the manifest: {error}"
     );
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\n");
-    assert_eq!(fixture.read(".am/b.md").unwrap(), "# B\n");
-    assert!(!fixture.exists("am.manifest"));
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read(".tack/b.md").unwrap(), "# B\n");
+    assert!(!fixture.exists("tack.manifest"));
 
     // With the manifest missing, check reports both files as correct on
     // disk but unrecorded — exactly the remaining work.
@@ -229,7 +233,7 @@ fn manifest_write_failure_after_outputs_recovers() {
     // already-correct file contents.
     set_writable(&fixture.root, true);
     fixture.expect_ok(common::sync(false));
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -240,23 +244,27 @@ fn unreadable_destinations_fail_before_any_write() {
     // before any mutation.
     let fixture = Fixture::new();
     let source = two_file_source();
-    fixture.config(&two_output_config(source.path(), ".am/a.md", ".am/b.md"));
+    fixture.config(&two_output_config(
+        source.path(),
+        ".tack/a.md",
+        ".tack/b.md",
+    ));
     fixture.expect_ok(common::update(None));
-    fs::create_dir_all(fixture.root.join(".am/b.md")).unwrap();
+    fs::create_dir_all(fixture.root.join(".tack/b.md")).unwrap();
 
     for command in [Command::Check, common::sync(false)] {
         let error = fixture.expect_err(command);
         assert!(
-            error.contains("failed to read") && error.contains(".am/b.md"),
+            error.contains("failed to read") && error.contains(".tack/b.md"),
             "an unreadable destination must fail loudly: {error}"
         );
     }
     // Nothing was written: the failure happened before any mutation.
-    assert!(!fixture.exists(".am/a.md"));
-    assert!(!fixture.exists("am.manifest"));
+    assert!(!fixture.exists(".tack/a.md"));
+    assert!(!fixture.exists("tack.manifest"));
 
     // Removing the obstacle restores a normal flow.
-    fs::remove_dir_all(fixture.root.join(".am/b.md")).unwrap();
+    fs::remove_dir_all(fixture.root.join(".tack/b.md")).unwrap();
     fixture.expect_ok(common::sync(false));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
@@ -265,7 +273,11 @@ fn unreadable_destinations_fail_before_any_write() {
 fn conflicts_block_all_writes() {
     let fixture = Fixture::new();
     let source = two_file_source();
-    fixture.config(&two_output_config(source.path(), ".am/a.md", ".am/b.md"));
+    fixture.config(&two_output_config(
+        source.path(),
+        ".tack/a.md",
+        ".tack/b.md",
+    ));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
@@ -274,19 +286,19 @@ fn conflicts_block_all_writes() {
     source.append("a.md", "changed\n");
     source.append("b.md", "changed\n");
     fixture.expect_ok(common::update(None));
-    fixture.write(".am/a.md", "# A\nhand edit\n");
+    fixture.write(".tack/a.md", "# A\nhand edit\n");
     let error = fixture.expect_err(common::sync(false));
     assert!(
         error.contains("refusing to overwrite hand edits"),
         "the hand edit must block sync: {error}"
     );
-    assert_eq!(fixture.read(".am/b.md").unwrap(), "# B\n");
+    assert_eq!(fixture.read(".tack/b.md").unwrap(), "# B\n");
     // The hand edit survives the refusal untouched.
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\nhand edit\n");
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\nhand edit\n");
 
     // --force is the documented way past the conflict.
     fixture.expect_ok(common::sync(true));
-    assert_eq!(fixture.read(".am/a.md").unwrap(), "# A\nchanged\n");
-    assert_eq!(fixture.read(".am/b.md").unwrap(), "# B\nchanged\n");
+    assert_eq!(fixture.read(".tack/a.md").unwrap(), "# A\nchanged\n");
+    assert_eq!(fixture.read(".tack/b.md").unwrap(), "# B\nchanged\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }

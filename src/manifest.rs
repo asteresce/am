@@ -1,7 +1,7 @@
-//! Typed model of `am.manifest`.
+//! Typed model of `tack.manifest`.
 //!
 //! Records owned outputs after Markdown patching. `sync` changes only
-//! `am.manifest`. JSON patch targets are never recorded here and never
+//! `tack.manifest`. JSON patch targets are never recorded here and never
 //! deleted.
 
 use anyhow::{Context as _, Result, ensure};
@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::paths::validate_rel;
 
-/// `am.manifest` document: owned outputs after Markdown patching.
+/// `tack.manifest` document: owned outputs after Markdown patching.
 pub type Manifest = Vec<ManifestOutput>;
 
 /// One owned output in the manifest.
@@ -38,7 +38,7 @@ pub struct ManifestFile {
 }
 
 /// The name of the manifest file at the project root.
-pub const MANIFEST_FILE: &str = "am.manifest";
+pub const MANIFEST_FILE: &str = "tack.manifest";
 
 /// Path of the manifest file inside a project root.
 pub fn manifest_path(root: &Path) -> std::path::PathBuf {
@@ -88,7 +88,7 @@ pub fn load(root: &Path) -> Result<Option<Manifest>> {
 /// Write the manifest atomically.
 pub fn save(root: &Path, manifest: &Manifest) -> Result<()> {
     let mut json = serde_json::to_string_pretty(manifest)
-        .with_context(|| "failed to serialize am.manifest")?;
+        .with_context(|| "failed to serialize tack.manifest")?;
     json.push('\n');
     crate::fsx::write_atomic_under(root, MANIFEST_FILE, "manifest", json.as_bytes(), false)
 }

@@ -3,19 +3,6 @@
 version = 4
 
 [[package]]
-name = "am"
-version = "0.2.0"
-dependencies = [
- "anstyle-query",
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -358,6 +345,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tack-cli"
+version = "0.3.0"
+dependencies = [
+ "anstyle-query",
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

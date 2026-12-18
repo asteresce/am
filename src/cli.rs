@@ -1,21 +1,21 @@
 //! Command-line interface.
 //!
-//! Defines the full `am` command surface and dispatches to the command
+//! Defines the full `tack` command surface and dispatches to the command
 //! implementations in [`crate::commands`]:
 //!
 //! ```text
-//! am init
-//! am update [INPUT]
-//! am fetch [INPUT]
-//! am ls
-//! am ls INPUT[/PATH]
-//! am show OUTPUT
-//! am show --rendered OUTPUT
-//! am validate
-//! am check
-//! am status
-//! am render --out DIR
-//! am sync [--force]
+//! tack init
+//! tack update [INPUT]
+//! tack fetch [INPUT]
+//! tack ls
+//! tack ls INPUT[/PATH]
+//! tack show OUTPUT
+//! tack show --rendered OUTPUT
+//! tack validate
+//! tack check
+//! tack status
+//! tack render --out DIR
+//! tack sync [--force]
 //! ```
 //!
 //! Only `update` and `fetch` may access the network.
@@ -25,24 +25,24 @@ use std::path::PathBuf;
 
 use crate::commands::{self, Options};
 
-/// Parse command-line arguments for the `am` binary.
+/// Parse command-line arguments for the `tack` binary.
 #[derive(Debug, Parser)]
 #[command(
-    name = "am",
+    name = "tack",
     version,
-    about = "Asset Manager: manage pinned inputs reconciled into exact project-relative outputs"
+    about = "Pinned assets, fastened into place: manage pinned inputs reconciled into exact project-relative outputs"
 )]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
 }
 
-/// One `am` subcommand.
+/// One `tack` subcommand.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a new `am` configuration
+    /// Create a new `tack` configuration
     Init,
-    /// Resolve and lock inputs into `am.lock`
+    /// Resolve and lock inputs into `tack.lock`
     Update {
         /// Limit the update to one named input
         input: Option<String>,

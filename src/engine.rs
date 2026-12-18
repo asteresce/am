@@ -6,7 +6,7 @@
 //! the working tree yields a [`Report`] of clean files, pending writes,
 //! hand-edit conflicts, upstream removals, locally added files, orphans,
 //! and pending JSON changes. `check` renders the report read-only; `sync`
-//! executes it and rewrites `am.manifest`. JSON patches are applied to
+//! executes it and rewrites `tack.manifest`. JSON patches are applied to
 //! project-owned targets outside the manifest.
 //!
 //! Every path below the project root follows the symlink policy in
@@ -55,13 +55,13 @@ impl Prepared {
                 inputs: crate::config::UniqueMap::new(),
             },
             None => bail!(
-                "no `{}` found in `{}`; run `am update`",
+                "no `{}` found in `{}`; run `tack update`",
                 crate::lock::LOCK_FILE,
                 root.display()
             ),
         };
         if let Some(problem) = lock.staleness(&config) {
-            bail!("stale lock: {problem}; run `am update`");
+            bail!("stale lock: {problem}; run `tack update`");
         }
         let exclusions = Exclusions::from_config(&config);
         Ok(Prepared {

@@ -1,6 +1,6 @@
-//! Typed model of `am.lock`.
+//! Typed model of `tack.lock`.
 //!
-//! Records resolved inputs. `update` changes only `am.lock`.
+//! Records resolved inputs. `update` changes only `tack.lock`.
 //!
 //! Local inputs are locked with a deterministic SHA-256 tree hash covering
 //! sorted relative paths, file bytes, and executable bits. Git inputs are
@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
-/// `am.lock` document.
+/// `tack.lock` document.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockFile {
@@ -48,7 +48,7 @@ pub enum LockedInput {
 }
 
 /// The name of the lock file at the project root.
-pub const LOCK_FILE: &str = "am.lock";
+pub const LOCK_FILE: &str = "tack.lock";
 
 impl LockFile {
     /// Path of the lock file inside a project root.
@@ -79,7 +79,7 @@ impl LockFile {
     /// Write the lock file atomically.
     pub fn save(&self, root: &Path) -> Result<()> {
         let mut json =
-            serde_json::to_string_pretty(self).with_context(|| "failed to serialize am.lock")?;
+            serde_json::to_string_pretty(self).with_context(|| "failed to serialize tack.lock")?;
         json.push('\n');
         crate::fsx::write_atomic_under(root, LOCK_FILE, "lock file", json.as_bytes(), false)
     }
@@ -88,7 +88,7 @@ impl LockFile {
     ///
     /// The input sets must match, local paths must match, and Git identity
     /// fields must match. A lock that fails this check is stale and every
-    /// offline command must reject it in favor of `am update`.
+    /// offline command must reject it in favor of `tack update`.
     pub fn is_fresh(&self, cfg: &crate::config::Config) -> bool {
         self.staleness(cfg).is_none()
     }
@@ -145,7 +145,7 @@ impl LockFile {
                 }
                 (crate::config::Input::Local { .. }, LockedInput::Git { .. })
                 | (crate::config::Input::Git { .. }, LockedInput::Local { .. }) => {
-                    return Some(format!("input `{name}` changed type; run `am update`"));
+                    return Some(format!("input `{name}` changed type; run `tack update`"));
                 }
             }
         }

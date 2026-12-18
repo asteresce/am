@@ -105,8 +105,8 @@ pub fn resolve_local(root: &Path, path: &str) -> (std::path::PathBuf, Option<Str
 /// Paths excluded from local input snapshots.
 ///
 /// A local input that covers the project must not absorb the tool's own
-/// writes, or the lock could never stabilize: `am update` hashes the tree
-/// while `am sync` rewrites parts of it. State files, output destinations,
+/// writes, or the lock could never stabilize: `tack update` hashes the tree
+/// while `tack sync` rewrites parts of it. State files, output destinations,
 /// and JSON patch targets are therefore excluded. Configuration validation
 /// already prevents outputs from overlapping local inputs other than the
 /// project root, so in practice these exclusions only apply to a
@@ -121,6 +121,7 @@ impl Exclusions {
     /// Compute the exclusions for a configuration.
     pub fn from_config(cfg: &crate::config::Config) -> Exclusions {
         let mut paths = vec![
+            crate::config::CONFIG_FILE.to_string(),
             crate::lock::LOCK_FILE.to_string(),
             crate::manifest::MANIFEST_FILE.to_string(),
         ];
@@ -171,7 +172,7 @@ pub fn materialize(
         ) => {
             ensure!(
                 path == locked_path,
-                "input `{name}` is locked at a different path; run `am update`"
+                "input `{name}` is locked at a different path; run `tack update`"
             );
             let (absolute, project_rel) = resolve_local(root, path);
             let snapshot = local::materialize(&absolute, project_rel.as_deref(), exclusions)
@@ -179,7 +180,7 @@ pub fn materialize(
             ensure!(
                 snapshot.tree == *tree,
                 "local input `{name}` changed since it was locked (locked {tree}, found {}); \
-                 run `am update`",
+                 run `tack update`",
                 snapshot.tree
             );
             Ok(snapshot)
@@ -195,13 +196,13 @@ pub fn materialize(
         ) => {
             ensure!(
                 url == locked_url,
-                "input `{name}` is locked for a different URL; run `am update`"
+                "input `{name}` is locked for a different URL; run `tack update`"
             );
             let git_dir = git::repo_dir(cache_root, locked_url);
             if !git::has_commit(&git_dir, rev) {
                 bail!(
-                    "git input `{name}` has not been fetched; run `am fetch {name}` \
-                     (or `am update`)"
+                    "git input `{name}` has not been fetched; run `tack fetch {name}` \
+                     (or `tack update`)"
                 );
             }
             git::snapshot(&git_dir, rev, tree)
@@ -209,7 +210,7 @@ pub fn materialize(
         }
         (Input::Local { .. }, LockedInput::Git { .. })
         | (Input::Git { .. }, LockedInput::Local { .. }) => {
-            bail!("input `{name}` changed type since it was locked; run `am update`")
+            bail!("input `{name}` changed type since it was locked; run `tack update`")
         }
     }
 }

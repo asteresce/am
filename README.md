@@ -1,6 +1,6 @@
-# am — Asset Manager
+# tack — pinned assets, fastened into place.
 
-`am` manages pinned filesystem and Git inputs and reconciles them into exact
+`tack` manages pinned filesystem and Git inputs and reconciles them into exact
 project-relative output paths. It supports verbatim copies, optional Markdown
 frontmatter patches, and JSON merge patches.
 
@@ -8,12 +8,12 @@ frontmatter patches, and JSON merge patches.
 
 Copies pulled out of other repositories drift: the next refresh clobbers
 local fixes, nothing records what came from where, and "just copy it
-again" is the whole strategy. `am` turns those copies into a pinned,
+again" is the whole strategy. `tack` turns those copies into a pinned,
 reconciled contract:
 
 - **Provenance** — every input is locked to an exact state: a SHA-256
   tree hash for directories, a full commit for Git, recorded in
-  `am.lock`.
+  `tack.lock`.
 - **Safe reconciliation** — `sync` writes exactly the planned bytes,
   refuses to clobber hand edits, and never deletes files you added
   locally; `check` previews the same plan without writing anything.
@@ -32,20 +32,20 @@ Typical uses:
 
 Prebuilt binaries for Linux (x86_64, aarch64) and macOS (x86_64,
 aarch64) are attached to every [GitHub
-release](https://github.com/asteresce/am/releases). Download the archive
+release](https://github.com/asteresce/tack/releases). Download the archive
 for your platform, verify it against the release's `SHA256SUMS.txt`,
 and put the binary on your `PATH`:
 
 ```bash
-tar xzf am-<semver>-<target>.tar.gz
-sudo install -m 755 am-<semver>-<target>/am /usr/local/bin/am
-am --version
+tar xzf "tack-<tag>-<target>.tar.gz"
+sudo install -m 755 "tack-<tag>-<target>/tack" /usr/local/bin/tack
+tack --version
 ```
 
 To build from source instead:
 
 ```bash
-cargo install --locked --git https://github.com/asteresce/am --tag <semver>
+cargo install --locked --git https://github.com/asteresce/tack --tag <tag>
 ```
 
 Platform support: Linux and macOS. Windows is not supported; see
@@ -54,27 +54,27 @@ Platform support: Linux and macOS. Windows is not supported; see
 ## Usage
 
 Commands run against the project root: the nearest ancestor of the
-working directory holding `am.json`. Set up once, then pin, preview,
+working directory holding `tack.json`. Set up once, then pin, preview,
 apply:
 
 ```text
-am init    write a starter am.json (once)
-am update  resolve inputs, pin them in am.lock
-am check   preview pending changes; exits 1 when anything is pending
-am sync    apply them and record am.manifest
+tack init    write a starter tack.json (once)
+tack update  resolve inputs, pin them in tack.lock
+tack check   preview pending changes; exits 1 when anything is pending
+tack sync    apply them and record tack.manifest
 ```
 
 The rest is read-only inspection:
 
 | Command | Purpose |
 |---|---|
-| `am ls` / `am ls INPUT[/PATH]` | configured outputs, or a browse of a locked input |
-| `am show [--rendered] OUTPUT` | an output's source, or its patched form |
-| `am status` | lock, manifest, and output health at a glance |
-| `am validate` | configuration and state consistency |
+| `tack ls` / `tack ls INPUT[/PATH]` | configured outputs, or a browse of a locked input |
+| `tack show [--rendered] OUTPUT` | an output's source, or its patched form |
+| `tack status` | lock, manifest, and output health at a glance |
+| `tack validate` | configuration and state consistency |
 
-Two commands leave the project untouched: `am fetch [INPUT]` fills the
-Git cache (the only other networked command), and `am render --out DIR`
+Two commands leave the project untouched: `tack fetch [INPUT]` fills the
+Git cache (the only other networked command), and `tack render --out DIR`
 writes the rendered tree elsewhere — Markdown patches included, JSON
 patches excluded.
 
@@ -83,15 +83,15 @@ Day to day:
 - Hand-edited managed files are conflicts; `sync` refuses without
   `--force`.
 - Files you add inside a managed directory are kept. A normal `sync`
-  never deletes them; `am sync --force` removes them when you want the
+  never deletes them; `tack sync --force` removes them when you want the
   directory to mirror its source exactly.
 - Reports are aligned and colored on a terminal, plain when piped and
-  under `NO_COLOR`; `am show` content bytes are never decorated, so
+  under `NO_COLOR`; `tack show` content bytes are never decorated, so
   piping them reproduces the file exactly.
 
 ## Ownership and conflicts
 
-`am` classifies every file it encounters inside a managed destination:
+`tack` classifies every file it encounters inside a managed destination:
 
 | Category | Meaning | What `sync` does |
 |---|---|---|
@@ -133,7 +133,7 @@ enough to describe any intermediate state precisely.
 
 ## Filesystem safety
 
-Every path `am` touches is project-relative and validated (`/`-separated,
+Every path `tack` touches is project-relative and validated (`/`-separated,
 no empty, `.`, or `..` components). One symlink policy governs all of
 `check`, `status`, `sync`, `render`, and JSON patching:
 
@@ -148,7 +148,7 @@ no empty, `.`, or `..` components). One symlink policy governs all of
   place) and re-check path components immediately before the rename.
   Cleanup never removes files through — or removes — a symlink, and
   pruned directories are re-verified as real directories first.
-- `am.manifest` paths are validated at load time, so a hand-edited
+- `tack.manifest` paths are validated at load time, so a hand-edited
   manifest cannot steer deletions outside the project.
 
 Supported filesystem assumptions: local filesystems with POSIX
@@ -158,7 +158,7 @@ require a local attacker racing your `sync`.
 
 ## Configuration
 
-`am` is configured by an `am.json` file at the project root:
+`tack` is configured by a `tack.json` file at the project root:
 
 ```json
 {
@@ -175,7 +175,7 @@ require a local attacker racing your `sync`.
     "guide": {
       "from": "upstream",
       "path": "docs/guide.md",
-      "to": ".am/guide.md",
+      "to": ".tack/guide.md",
       "patch": { "markdown": { "frontmatter": { "title": "Project guide" } } }
     }
   }
@@ -217,27 +217,29 @@ overwritten. Merge semantics, in full:
 - **Scalars are replaced.**
 - **Local edits to patched values may be overwritten.** JSON targets
   are project-owned but deliberately carry no applied-state history,
-  so `am` cannot distinguish your edit from the previous patch result:
+  so `tack` cannot distinguish your edit from the previous patch result:
   the next `sync` writes the planned value. `check` makes this visible
   ahead of time — every changed value is reported as
   `mode: "loose" -> "strict"`, `list += 1`, and so on.
 - **Changed targets are pretty-printed**, so a patched file's bytes are
   rewritten even when the merge only touches one key.
-- Targets are never recorded in `am.manifest`, never deleted, and may
+- Targets are never recorded in `tack.manifest`, never deleted, and may
   not overlap outputs or state files. Repeated `sync`s are idempotent
   and byte-stable.
 
 ## State files
 
-- `am.lock` — resolved inputs; written only by `am update`.
-- `am.manifest` — owned outputs after Markdown patching; written only by
-  `am sync`. `am fetch` changes neither file.
+- `tack.lock` — resolved inputs; written only by `tack update`.
+- `tack.manifest` — owned outputs after Markdown patching; written only by
+  `tack sync`. `tack fetch` changes neither file.
 
 State-changing commands hold an advisory guard — one `update` or `sync`
 per project at a time, and one fetch per cached repository — so
-concurrent `am` processes queue instead of interleaving writes. The
-guard files live in the system temporary directory and release
-automatically when a process exits.
+concurrent `tack` processes queue instead of interleaving writes. The
+guard files are named `tack-guard-*`, live in the system temporary
+directory, and release automatically when a process exits. Atomic writes
+use a sibling temporary file named `.{name}.tack-tmp-<pid>` before the
+rename into place.
 
 ## Inputs
 
@@ -250,20 +252,22 @@ automatically when a process exits.
   excluded from the snapshot so the lock stays stable across `sync`.
 - **Git inputs** use system Git: `ref` or `rev` resolves to a full
   commit, which is shallow-fetched (`--depth 1`) into a bare repository
-  cache outside the project (`$AM_CACHE_DIR`, else the XDG cache), and
-  read through `git ls-tree` and `git cat-file` without a checkout. Any
-  URL system Git understands is accepted: `https://`, `ssh://`,
-  scp-style `user@host:path`, and local paths. SSH runs in batch mode by
-  default (`ssh -oBatchMode=yes` unless `GIT_SSH_COMMAND` is set), so
-  keys must be non-interactive and host keys pre-trusted. Every fetched
-  commit is pinned under `refs/am/<rev>` in the cache, so garbage
+  cache outside the project (`$TACK_CACHE_DIR`, else
+  `$XDG_CACHE_HOME/tack`, else `$HOME/.cache/tack`; a temporary
+  `tack-cache` directory is the fallback when no cache location can be
+  determined), and read through `git ls-tree` and `git cat-file` without
+  a checkout. Any URL system Git understands is accepted: `https://`,
+  `ssh://`, scp-style `user@host:path`, and local paths. SSH runs in batch
+  mode by default (`ssh -oBatchMode=yes` unless `GIT_SSH_COMMAND` is set),
+  so keys must be non-interactive and host keys pre-trusted. Every fetched
+  commit is pinned under `refs/tack/<rev>` in the cache, so garbage
   collection can never prune a locked input. The locked commit and tree
   identity are verified before every read. Symlinks and submodules are
   rejected.
 
 ## Platform support
 
-`am` supports **Linux and macOS**; CI runs the full offline gate on both.
+`tack` supports **Linux and macOS**; CI runs the full offline gate on both.
 Windows is not supported: the tool's ownership and executable-bit model
 is Unix-shaped, and the test suite is Unix-only. On any other platform
 the binary is untested and unsupported.

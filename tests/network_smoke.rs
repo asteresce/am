@@ -15,8 +15,8 @@
 
 mod common;
 
-use am::cli::Command;
 use common::{Fixture, drop_cache};
+use tack::cli::Command;
 
 /// Resolve the published repository from the `origin` remote of this
 /// checkout, `None` when there is none (for example a source tarball).
@@ -60,8 +60,8 @@ fn self_config(url: &str, ref_or_rev: &str) -> String {
     }}
   }},
   "outputs": {{
-    "readme": {{"from": "self", "path": "README.md", "to": ".am/readme.md"}},
-    "license": {{"from": "self", "path": "LICENSE", "to": ".am/LICENSE"}}
+    "readme": {{"from": "self", "path": "README.md", "to": ".tack/readme.md"}},
+    "license": {{"from": "self", "path": "LICENSE", "to": ".tack/LICENSE"}}
   }}
 }}"#
     )
@@ -81,7 +81,8 @@ fn remote_input_via_ref_round_trip() {
     fixture.expect_ok(Command::Validate);
 
     // The lock resolved a real commit and tree identity over the network.
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     let input = &lock["inputs"]["self"];
     assert!(input["rev"].as_str().unwrap().len() >= 40);
     assert!(
@@ -93,10 +94,10 @@ fn remote_input_via_ref_round_trip() {
 
     fixture.expect_ok(common::sync(false));
     let readme = fixture
-        .read(".am/readme.md")
+        .read(".tack/readme.md")
         .expect("README output written");
-    assert!(readme.contains("# am"), "README: {readme}");
-    assert!(fixture.exists(".am/LICENSE"));
+    assert!(readme.contains("# tack"), "README: {readme}");
+    assert!(fixture.exists(".tack/LICENSE"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // Offline commands work purely from the cache afterwards.
@@ -116,7 +117,8 @@ fn remote_rev_pin_fetches_by_commit_hash() {
     // Resolve `main` once, then re-pin the configuration to that commit.
     fixture.config(&self_config(&url, r#""ref": "main""#));
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     let rev = lock["inputs"]["self"]["rev"].as_str().unwrap().to_string();
 
     // Re-pinning changes the input identity, so the old lock is stale.
@@ -131,7 +133,8 @@ fn remote_rev_pin_fetches_by_commit_hash() {
     // over the network: this is the raw-SHA shallow-fetch path.
     drop_cache(&fixture, &url);
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     assert_eq!(lock["inputs"]["self"]["rev"].as_str().unwrap(), rev);
     assert!(
         lock["inputs"]["self"]["ref"].is_null(),
@@ -141,12 +144,12 @@ fn remote_rev_pin_fetches_by_commit_hash() {
     // fetch re-acquires the locked commit into an emptied cache and
     // verifies the tree identity, all without touching state files.
     drop_cache(&fixture, &url);
-    let lock_before = fixture.read("am.lock").unwrap();
+    let lock_before = fixture.read("tack.lock").unwrap();
     fixture.expect_ok(common::fetch(None));
-    assert_eq!(fixture.read("am.lock").unwrap(), lock_before);
+    assert_eq!(fixture.read("tack.lock").unwrap(), lock_before);
 
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".am/readme.md"));
+    assert!(fixture.exists(".tack/readme.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -170,10 +173,10 @@ fn remote_https_round_trip() {
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
     let readme = fixture
-        .read(".am/readme.md")
+        .read(".tack/readme.md")
         .expect("README output written");
-    assert!(readme.contains("# am"), "README: {readme}");
-    assert!(fixture.exists(".am/LICENSE"));
+    assert!(readme.contains("# tack"), "README: {readme}");
+    assert!(fixture.exists(".tack/LICENSE"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 

@@ -6,7 +6,7 @@
 //! values. Missing target files are created; existing targets must contain
 //! valid JSON. Global patches apply first, then per-output patches in
 //! output-name order, so chunks targeting one file are combined
-//! deterministically. Targets are never recorded in `am.manifest` and
+//! deterministically. Targets are never recorded in `tack.manifest` and
 //! never deleted.
 
 use anyhow::Result;
@@ -64,7 +64,7 @@ pub fn apply_chunks(existing: Option<Value>, chunks: &[Value]) -> Result<Value> 
 /// Describe the differences a merge produces, as short deterministic
 /// phrases such as `mode: "loose" -> "strict"` or `list += 1`.
 ///
-/// JSON targets are project-owned but outside the manifest, so `am`
+/// JSON targets are project-owned but outside the manifest, so `tack`
 /// records no previously applied state and cannot distinguish a local
 /// edit from an earlier patch result. This report is the safeguard:
 /// every value the merge would overwrite is visible before `sync`

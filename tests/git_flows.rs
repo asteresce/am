@@ -5,8 +5,8 @@
 
 mod common;
 
-use am::cli::Command;
 use common::{Fixture, Source, commit, drop_cache, git, head, init_remote};
+use tack::cli::Command;
 
 /// Create a local Git remote with a guide, an executable script, and a
 /// templates directory, then return its path.
@@ -37,11 +37,11 @@ fn git_config(url: &std::path::Path, rev_or_ref: &str) -> String {
     "guide": {{
       "from": "upstream",
       "path": "guide.md",
-      "to": ".am/guide.md",
+      "to": ".tack/guide.md",
       "patch": {{"markdown": {{"frontmatter": {{"title": "Project guide"}}}}}}
     }},
-    "script": {{"from": "upstream", "path": "run.sh", "to": ".am/run.sh"}},
-    "templates": {{"from": "upstream", "path": "templates", "to": ".am/templates"}}
+    "script": {{"from": "upstream", "path": "run.sh", "to": ".tack/run.sh"}},
+    "templates": {{"from": "upstream", "path": "templates", "to": ".tack/templates"}}
   }}
 }}"#,
         url.display(),
@@ -59,7 +59,8 @@ fn git_input_update_fetch_sync_round_trip() {
     fixture.expect_ok(Command::Validate);
 
     // The lock records the resolved commit and tree identity.
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     let input = &lock["inputs"]["upstream"];
     assert_eq!(input["type"], "git");
     assert!(input["rev"].as_str().unwrap().len() >= 40);
@@ -73,11 +74,11 @@ fn git_input_update_fetch_sync_round_trip() {
 
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".am/guide.md").unwrap(),
+        fixture.read(".tack/guide.md").unwrap(),
         "---\ntitle: Project guide\nowner: platform\n---\n# Hello\n"
     );
-    assert!(fixture.is_executable(".am/run.sh"));
-    assert_eq!(fixture.read(".am/templates/a.md").unwrap(), "# A\n");
+    assert!(fixture.is_executable(".tack/run.sh"));
+    assert_eq!(fixture.read(".tack/templates/a.md").unwrap(), "# A\n");
 
     // Offline commands work from the cache.
     fixture.expect_ok(common::ls(Some("upstream/templates")));
@@ -86,11 +87,11 @@ fn git_input_update_fetch_sync_round_trip() {
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // Fetching again is idempotent and never changes state files.
-    let manifest_before = fixture.read("am.manifest").unwrap();
-    let lock_before = fixture.read("am.lock").unwrap();
+    let manifest_before = fixture.read("tack.manifest").unwrap();
+    let lock_before = fixture.read("tack.lock").unwrap();
     fixture.expect_ok(common::fetch(None));
-    assert_eq!(fixture.read("am.manifest").unwrap(), manifest_before);
-    assert_eq!(fixture.read("am.lock").unwrap(), lock_before);
+    assert_eq!(fixture.read("tack.manifest").unwrap(), manifest_before);
+    assert_eq!(fixture.read("tack.lock").unwrap(), lock_before);
 }
 
 #[test]
@@ -101,7 +102,7 @@ fn git_input_follows_new_commits() {
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".am/guide.md").unwrap(),
+        fixture.read(".tack/guide.md").unwrap(),
         "---\ntitle: Project guide\nowner: platform\n---\n# Hello\n"
     );
 
@@ -112,7 +113,7 @@ fn git_input_follows_new_commits() {
     assert_eq!(fixture.run(Command::Check).unwrap(), 1);
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".am/guide.md").unwrap(),
+        fixture.read(".tack/guide.md").unwrap(),
         "---\ntitle: Project guide\nowner: platform\n---\n# New content\n"
     );
 }
@@ -125,16 +126,18 @@ fn git_input_can_pin_a_rev() {
     fixture.config(&git_config(remote.path(), &format!(r#""rev": "{rev}""#)));
 
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     assert_eq!(lock["inputs"]["upstream"]["rev"].as_str().unwrap(), rev);
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".am/guide.md"));
+    assert!(fixture.exists(".tack/guide.md"));
 
     // A new commit does not move a pinned input.
     remote.write("guide.md", "---\ntitle: Guide\n---\n# Drift\n");
     commit(remote.path(), "drift");
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     assert_eq!(lock["inputs"]["upstream"]["rev"].as_str().unwrap(), rev);
 }
 
@@ -164,8 +167,8 @@ fn unfetched_inputs_are_rejected_offline_and_fetched_on_demand() {
     fixture2.config(&git_config(remote2.path(), r#""ref": "main""#));
     let error = fixture2.expect_err(common::fetch(None));
     assert!(
-        error.contains("am update"),
-        "fetch without a lock should point at `am update`: {error}"
+        error.contains("tack update"),
+        "fetch without a lock should point at `tack update`: {error}"
     );
 }
 
@@ -189,10 +192,10 @@ fn git_lock_must_match_the_configuration() {
     fixture.config(&git_config(remote.path(), r#""ref": "main""#));
     fixture.expect_ok(common::update(None));
     let mut lock: serde_json::Value =
-        serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     lock["inputs"]["upstream"]["tree"] =
         "git-tree-sha1:0000000000000000000000000000000000000000".into();
-    fixture.write("am.lock", &serde_json::to_string_pretty(&lock).unwrap());
+    fixture.write("tack.lock", &serde_json::to_string_pretty(&lock).unwrap());
     let error = fixture.expect_err(Command::Check);
     assert!(
         error.contains("lock records"),
@@ -216,7 +219,7 @@ fn git_inputs_reject_symlinks_and_submodules() {
     "upstream": {{"type": "git", "url": "{}", "ref": "main"}}
   }},
   "outputs": {{
-    "guide": {{"from": "upstream", "path": "link.md", "to": ".am/link.md"}}
+    "guide": {{"from": "upstream", "path": "link.md", "to": ".tack/link.md"}}
   }}
 }}"#,
         remote.path().display()
@@ -255,16 +258,17 @@ fn fetched_commits_survive_cache_gc() {
     fixture.config(&git_config(remote.path(), r#""ref": "main""#));
     fixture.expect_ok(common::update(None));
 
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     let rev = lock["inputs"]["upstream"]["rev"]
         .as_str()
         .unwrap()
         .to_string();
-    let cache_dir = am::input::git::repo_dir(&fixture.cache, &url);
+    let cache_dir = tack::input::git::repo_dir(&fixture.cache, &url);
 
-    // The fetched commit is pinned under refs/am/, and FETCH_HEAD alone
+    // The fetched commit is pinned under refs/tack/, and FETCH_HEAD alone
     // would not keep it reachable.
-    let pinned = git(&cache_dir, &["rev-parse", &format!("refs/am/{rev}")]);
+    let pinned = git(&cache_dir, &["rev-parse", &format!("refs/tack/{rev}")]);
     assert_eq!(pinned.trim(), rev);
 
     // A garbage-collected cache keeps the locked input usable: check
@@ -287,7 +291,8 @@ fn annotated_tags_resolve_to_their_commits() {
     fixture.config(&git_config(remote.path(), r#""ref": "v1""#));
 
     fixture.expect_ok(common::update(None));
-    let lock: serde_json::Value = serde_json::from_str(&fixture.read("am.lock").unwrap()).unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
     let rev = lock["inputs"]["upstream"]["rev"].as_str().unwrap();
 
     // `ls-remote` reports the tag OBJECT for an annotated tag; the lock
@@ -302,7 +307,7 @@ fn annotated_tags_resolve_to_their_commits() {
     assert_eq!(rev, commit.trim());
 
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".am/guide.md"));
+    assert!(fixture.exists(".tack/guide.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -315,7 +320,7 @@ fn git_remote_commits_are_read_without_a_checkout() {
     fixture.config(&git_config(remote.path(), r#""ref": "main""#));
     fixture.expect_ok(common::update(None));
 
-    let cache_dir = am::input::git::repo_dir(&fixture.cache, &url);
+    let cache_dir = tack::input::git::repo_dir(&fixture.cache, &url);
     assert!(
         cache_dir.to_string_lossy().ends_with(".git"),
         "the cache should live outside the project as a bare repository"

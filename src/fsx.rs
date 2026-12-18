@@ -27,7 +27,7 @@ pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 ///
 /// `rel` must be a `/`-separated path with no empty, `.`, `..`, or
 /// NUL components — anything else fails loudly, which also protects
-/// against escapes through a hand-edited `am.manifest`. `base` itself
+/// against escapes through a hand-edited `tack.manifest`. `base` itself
 /// is never inspected: it was chosen by the user or the caller and
 /// may legitimately be reached through symlinks above it.
 ///
@@ -97,7 +97,7 @@ pub fn write_atomic_under(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file");
-    let tmp = dest.with_file_name(format!(".{name}.am-tmp-{}", std::process::id()));
+    let tmp = dest.with_file_name(format!(".{name}.tack-tmp-{}", std::process::id()));
     let result = (|| {
         let mut file = fs::File::create(&tmp)
             .with_context(|| format!("failed to create `{}`", tmp.display()))?;

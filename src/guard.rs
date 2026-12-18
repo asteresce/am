@@ -1,7 +1,7 @@
-//! Advisory guards against concurrent `am` processes.
+//! Advisory guards against concurrent `tack` processes.
 //!
 //! State-changing commands hold an exclusive guard while they run, so two
-//! processes can never interleave writes to `am.lock`, `am.manifest`, or
+//! processes can never interleave writes to `tack.lock`, `tack.manifest`, or
 //! the Git cache. Guards are lock files in the system temporary
 //! directory, keyed by a hash of what they protect: the project root for
 //! state files, the repository URL for the cache. Keeping them outside
@@ -32,7 +32,7 @@ fn project_identity(root: &Path) -> String {
 /// The guard file path for a key and identity.
 fn guard_path(key: &str, identity: &str) -> PathBuf {
     let digest = crate::hash::sha256_hex(identity.as_bytes());
-    std::env::temp_dir().join(format!("am-guard-{key}-{digest}.lock"))
+    std::env::temp_dir().join(format!("tack-guard-{key}-{digest}.lock"))
 }
 
 /// Open a guard file without locking it.
@@ -63,7 +63,7 @@ impl Guard {
     pub fn try_acquire(key: &str, identity: &str) -> Result<Guard> {
         let file = open(&guard_path(key, identity))?;
         file.try_lock()
-            .map_err(|_| anyhow::anyhow!("another `am` process holds the `{key}` guard"))?;
+            .map_err(|_| anyhow::anyhow!("another `tack` process holds the `{key}` guard"))?;
         Ok(Guard { _file: file })
     }
 
@@ -72,7 +72,7 @@ impl Guard {
     pub fn acquire(key: &str, identity: &str) -> Result<Guard> {
         let file = open(&guard_path(key, identity))?;
         if file.try_lock().is_err() {
-            let note = format!("waiting for another `am` process holding the `{key}` guard …");
+            let note = format!("waiting for another `tack` process holding the `{key}` guard …");
             eprintln!(
                 "{}",
                 crate::ui::Palette::stderr().paint(crate::ui::Style::Dim, &note)
