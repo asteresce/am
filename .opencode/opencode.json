@@ -1,0 +1,252 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "build": {
+      "description": "Primary implementation agent for everyday full-stack development.",
+      "mode": "primary",
+      "model": "stepfun-ai-step-plan/step-5"
+    },
+    "plan": {
+      "description": "Architecture, complex reasoning, implementation planning and difficult debugging.",
+      "mode": "primary",
+      "model": "stepfun-ai-step-plan/step-5"
+    },
+    "quick": {
+      "description": "Fast, lightweight implementation, tests and boilerplate.",
+      "mode": "subagent",
+      "model": "stepfun-ai-step-plan/step-5"
+    },
+    "review": {
+      "description": "Independent code review and architectural second opinions.",
+      "mode": "subagent",
+      "model": "stepfun-ai-step-plan/step-5",
+      "permissions": [
+        {
+          "action": "edit",
+          "effect": "deny",
+          "resource": "*"
+        }
+      ]
+    }
+  },
+  "default_agent": "build",
+  "instructions": [".opencode/rules/**/*.md"],
+  "model": "stepfun-ai-step-plan/step-5",
+  "permissions": [
+    {
+      "action": "shell",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git status *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git diff *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git log *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git show *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git add *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git rev-parse *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git ls-files *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git tag -l *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git tag --list *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git branch --list *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git branch --show-current"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git remote -v"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git remote get-url *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "git symbolic-ref --quiet --short HEAD"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo fmt *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo clippy *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo test *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- sync *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- check *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- status *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- validate *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- list *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "cargo run -- show *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix flake check *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo fmt *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo clippy *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo test *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- sync *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- check *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- status *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- validate *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- list *"
+    },
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "nix develop -c cargo run -- show *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "git push *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "git -C * push *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "git p *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "cargo publish *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "rm -rf *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "sudo *"
+    },
+    {
+      "action": "external_directory",
+      "effect": "ask",
+      "resource": "*"
+    },
+    {
+      "action": "external_directory",
+      "effect": "allow",
+      "resource": "/tmp/opencode"
+    },
+    {
+      "action": "external_directory",
+      "effect": "allow",
+      "resource": "/tmp/opencode/*"
+    }
+  ]
+}
