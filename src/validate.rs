@@ -14,14 +14,17 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::config::{Config, Input, JsonPatch, Output};
-use crate::paths::{is_within, validate_local_input_path, validate_rel};
+use crate::paths::{
+    ensure_not_reserved, is_reserved, is_within, normalize_absolute, validate_local_input_path,
+    validate_rel,
+};
 
-/// State files at the project root that outputs and JSON patches may never
-/// overlap.
-pub const STATE_FILES: [&str; 3] = [
+/// State paths that outputs and JSON patches may never overlap.
+pub const STATE_FILES: [&str; 4] = [
     crate::config::CONFIG_FILE,
-    crate::lock::LOCK_FILE,
-    crate::manifest::MANIFEST_FILE,
+    crate::paths::GITIGNORE_PATH,
+    crate::paths::LOCK_PATH,
+    crate::paths::MANIFEST_PATH,
 ];
 
 /// Validate the whole configuration statically.
@@ -91,6 +94,8 @@ fn validate_output(name: &str, output: &Output, cfg: &Config) -> Result<()> {
         validate_rel(path, &format!("output `{name}` path")).map_err(anyhow::Error::msg)?;
     }
     validate_rel(&output.to, &format!("output `{name}` `to`")).map_err(anyhow::Error::msg)?;
+    ensure_not_reserved(&output.to, &format!("output `{name}` destination"))
+        .map_err(anyhow::Error::msg)?;
     ensure!(
         !STATE_FILES.contains(&output.to.as_str()),
         "output `{name}` overlaps the state file `{}`",
@@ -222,9 +227,30 @@ fn validate_local_input_overlap(cfg: &Config, root: &Path) -> Result<()> {
         let Input::Local { path } = input else {
             continue;
         };
+        // Absolute paths may contain `.` or `..`, or reach `.tack` through
+        // a symlinked ancestor. Check the resolved location even when the
+        // configured path is outside the project.
+        let absolute = if path.starts_with('/') {
+            std::path::PathBuf::from(path)
+        } else {
+            root.join(path)
+        };
+        if let (Ok(real_input), Ok(real_tack)) = (
+            absolute.canonicalize(),
+            root.join(crate::paths::TACK_DIR).canonicalize(),
+        ) {
+            ensure!(
+                !real_input.starts_with(&real_tack),
+                "local input `{input_name}` points into the reserved `.tack/` tree"
+            );
+        }
         let Some(input_rel) = local_input_project_rel(root, path) else {
             continue;
         };
+        ensure!(
+            !is_reserved(&input_rel),
+            "local input `{input_name}` points into the reserved `.tack/` tree"
+        );
         for (output_name, output) in cfg.outputs.iter() {
             if output.to == input_rel {
                 bail!(
@@ -253,10 +279,16 @@ fn validate_local_input_overlap(cfg: &Config, root: &Path) -> Result<()> {
 /// the project. Absolute paths outside the project yield `None`.
 pub fn local_input_project_rel(root: &Path, path: &str) -> Option<String> {
     if path.starts_with('/') {
-        Path::new(path)
-            .strip_prefix(root)
+        normalize_absolute(Path::new(path))
+            .strip_prefix(normalize_absolute(root))
             .ok()
-            .map(|rel| rel.to_string_lossy().into_owned())
+            .map(|rel| {
+                if rel.as_os_str().is_empty() {
+                    ".".to_string()
+                } else {
+                    rel.to_string_lossy().into_owned()
+                }
+            })
     } else {
         Some(path.to_string())
     }
@@ -269,6 +301,7 @@ fn validate_json_patch(
     what: std::fmt::Arguments<'_>,
 ) -> Result<()> {
     validate_rel(&patch.file, &format!("{what} file")).map_err(anyhow::Error::msg)?;
+    ensure_not_reserved(&patch.file, &format!("{what} target")).map_err(anyhow::Error::msg)?;
     ensure!(
         !STATE_FILES.contains(&patch.file.as_str()),
         "{what} targets the state file `{}`",

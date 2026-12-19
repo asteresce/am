@@ -5,9 +5,11 @@
 //! JSON merge patches. The configuration model lives in [`config`], the
 //! resolved state in [`lock`] and [`manifest`], input materialization in
 //! [`input`], patch semantics in [`patch`], reconciliation in [`engine`],
-//! and the command surface in [`cli`] with implementations in
-//! [`commands`]. Configuration rules are enforced by [`validate`].
+//! project-local cache management in [`cache`], and the command surface in
+//! [`cli`] with implementations in [`commands`]. Configuration rules are
+//! enforced by [`validate`].
 
+pub mod cache;
 pub mod cli;
 pub mod commands;
 pub mod config;

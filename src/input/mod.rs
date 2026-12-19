@@ -11,8 +11,9 @@ pub mod git;
 pub mod local;
 
 use anyhow::{Result, bail, ensure};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::config::Input;
 use crate::lock::LockedInput;
@@ -20,10 +21,50 @@ use crate::lock::LockedInput;
 /// One file in a snapshot.
 #[derive(Debug, Clone)]
 pub struct SnapshotFile {
-    /// File bytes.
-    pub bytes: Vec<u8>,
+    /// File bytes, shared when multiple paths reference the same Git blob.
+    pub bytes: Arc<Vec<u8>>,
     /// Whether the executable bit is set.
     pub executable: bool,
+}
+
+/// Identity of a materialized snapshot. Git snapshots are shared by every
+/// input name that locks the same URL, commit, and tree; local snapshots are
+/// shared by path and tree.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SnapshotKey {
+    /// A Git input identity.
+    Git {
+        /// Repository URL.
+        url: String,
+        /// Locked full commit hash.
+        rev: String,
+        /// Locked tree identity.
+        tree: String,
+    },
+    /// A local input identity.
+    Local {
+        /// Configured source path.
+        path: String,
+        /// Locked tree hash.
+        tree: String,
+    },
+}
+
+/// Memoized snapshots and repository validation for one read operation.
+/// Snapshots are keyed by locked identity rather than input name, while Git
+/// repositories are validated once per URL even when different commits from
+/// the same repository are materialized.
+#[derive(Debug, Default)]
+pub struct SnapshotCache {
+    pub(crate) snapshots: BTreeMap<SnapshotKey, Snapshot>,
+    pub(crate) validated_urls: BTreeSet<String>,
+}
+
+impl SnapshotCache {
+    /// Create an empty read-operation cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
 }
 
 /// A materialized input: every file under the input root.
@@ -106,11 +147,11 @@ pub fn resolve_local(root: &Path, path: &str) -> (std::path::PathBuf, Option<Str
 ///
 /// A local input that covers the project must not absorb the tool's own
 /// writes, or the lock could never stabilize: `tack update` hashes the tree
-/// while `tack sync` rewrites parts of it. State files, output destinations,
-/// and JSON patch targets are therefore excluded. Configuration validation
-/// already prevents outputs from overlapping local inputs other than the
-/// project root, so in practice these exclusions only apply to a
-/// project-root input.
+/// while `tack sync` rewrites parts of it. The entire `.tack/` tree,
+/// configuration, output destinations, and JSON patch targets are therefore
+/// excluded. Configuration validation already prevents outputs from
+/// overlapping local inputs other than the project root, so in practice these
+/// exclusions only apply to a project-root input.
 #[derive(Debug, Clone)]
 pub struct Exclusions {
     /// Project-relative path prefixes (and exact paths) to skip.
@@ -122,8 +163,7 @@ impl Exclusions {
     pub fn from_config(cfg: &crate::config::Config) -> Exclusions {
         let mut paths = vec![
             crate::config::CONFIG_FILE.to_string(),
-            crate::lock::LOCK_FILE.to_string(),
-            crate::manifest::MANIFEST_FILE.to_string(),
+            crate::paths::TACK_DIR.to_string(),
         ];
         for output in cfg.outputs.values() {
             paths.push(output.to.clone());
@@ -143,6 +183,16 @@ impl Exclusions {
 
     /// Whether a project-relative file path is excluded.
     pub fn contains(&self, project_rel: &str) -> bool {
+        self.contains_dir(project_rel)
+            || project_rel
+                .rsplit('/')
+                .next()
+                .is_some_and(crate::paths::is_atomic_temporary_name)
+    }
+
+    /// Whether a project-relative directory path is excluded. Temporary-file
+    /// matching deliberately does not apply to directories.
+    pub fn contains_dir(&self, project_rel: &str) -> bool {
         self.paths
             .iter()
             .any(|path| project_rel == path || project_rel.starts_with(&format!("{path}/")))
@@ -160,7 +210,7 @@ pub fn materialize(
     input: &Input,
     locked: &LockedInput,
     exclusions: &Exclusions,
-    cache_root: &Path,
+    validated_urls: &mut BTreeSet<String>,
 ) -> Result<Snapshot> {
     match (input, locked) {
         (
@@ -198,19 +248,58 @@ pub fn materialize(
                 url == locked_url,
                 "input `{name}` is locked for a different URL; run `tack update`"
             );
-            let git_dir = git::repo_dir(cache_root, locked_url);
-            if !git::has_commit(&git_dir, rev) {
+            let git_dir = git::repo_dir(root, locked_url);
+            crate::fsx::real_dir_optional(root, ".tack/cache", "cache directory")?;
+            if validated_urls.insert(locked_url.clone()) {
+                git::validate_repository(&git_dir)?;
+            }
+            if !git::has_commit_unchecked(&git_dir, rev)? {
                 bail!(
                     "git input `{name}` has not been fetched; run `tack fetch {name}` \
                      (or `tack update`)"
                 );
             }
-            git::snapshot(&git_dir, rev, tree)
+            git::snapshot_validated(&git_dir, rev, tree)
                 .map_err(|err| anyhow::anyhow!("input `{name}`: {err}"))
         }
         (Input::Local { .. }, LockedInput::Git { .. })
         | (Input::Git { .. }, LockedInput::Local { .. }) => {
             bail!("input `{name}` changed type since it was locked; run `tack update`")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_snapshot_keys_share_only_identical_locked_identity() {
+        let key = |url: &str, rev: &str, tree: &str| SnapshotKey::Git {
+            url: url.to_string(),
+            rev: rev.to_string(),
+            tree: tree.to_string(),
+        };
+        assert_eq!(key("url", "rev", "tree"), key("url", "rev", "tree"));
+        assert_ne!(key("url", "rev", "tree"), key("other", "rev", "tree"));
+        assert_ne!(key("url", "rev", "tree"), key("url", "other", "tree"));
+        assert_ne!(key("url", "rev", "tree"), key("url", "rev", "other"));
+    }
+
+    #[test]
+    fn exclusions_cover_the_entire_reserved_tree_only() {
+        let config: crate::config::Config =
+            serde_json::from_str(r#"{"version":1,"inputs":{},"outputs":{}}"#).unwrap();
+        let exclusions = Exclusions::from_config(&config);
+        assert!(exclusions.contains(".tack"));
+        assert!(exclusions.contains(".tack/cache/repo.git/objects/pack/pack.pack"));
+        assert!(!exclusions.contains(".tackish/file"));
+        assert!(!exclusions.contains("vendor/.tack/file"));
+        assert!(exclusions.contains("vendor/.guide.md.tack-tmp-123"));
+        assert!(exclusions.contains("vendor/nested/.data.tack-tmp-123"));
+        assert!(exclusions.contains("vendor/.guide.md.tack-tmp-123-4"));
+        assert!(!exclusions.contains("vendor/.config.tack-tmp-backup"));
+        assert!(!exclusions.contains_dir("vendor/.cache.tack-tmp-123"));
+        assert!(!exclusions.contains("vendor/.cache.tack-tmp-123/file"));
     }
 }

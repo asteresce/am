@@ -15,9 +15,9 @@ const LOCAL_INPUT: &str = r#"{
     "src": {"type": "local", "path": "SRC_PATH"}
   },
   "outputs": {
-    "guide": {"from": "src", "path": "guide.md", "to": ".tack/guide.md"},
-    "script": {"from": "src", "path": "run.sh", "to": ".tack/run.sh"},
-    "templates": {"from": "src", "path": "templates", "to": ".tack/templates"}
+    "guide": {"from": "src", "path": "guide.md", "to": "vendor/guide.md"},
+    "script": {"from": "src", "path": "run.sh", "to": "vendor/run.sh"},
+    "templates": {"from": "src", "path": "templates", "to": "vendor/templates"}
   }
 }"#;
 
@@ -25,18 +25,49 @@ fn local_config(src: &std::path::Path) -> String {
     LOCAL_INPUT.replace("SRC_PATH", &src.display().to_string())
 }
 
+fn directory_entries(path: &std::path::Path) -> Vec<String> {
+    let mut entries = std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries
+}
+
 #[test]
-fn init_creates_config_and_refuses_to_overwrite() {
+fn init_creates_exact_layout_and_refuses_to_overwrite() {
     let fixture = Fixture::new();
 
     fixture.expect_ok(Command::Init);
     assert!(fixture.exists("tack.json"));
+    assert_eq!(directory_entries(&fixture.root), [".tack", "tack.json"]);
+    assert_eq!(
+        directory_entries(&fixture.root.join(".tack")),
+        [".gitignore"]
+    );
+    assert_eq!(
+        fixture.read(".tack/.gitignore").unwrap(),
+        "/cache/\n/.*.tack-tmp-*\n"
+    );
+    assert!(!fixture.exists(".tack/tack.lock"));
+    assert!(!fixture.exists(".tack/tack.manifest"));
+    assert!(!fixture.exists(".tack/cache"));
 
     fixture.expect_ok(Command::Validate);
     let error = fixture.expect_err(Command::Init);
     assert!(
         error.contains("already exists"),
         "re-running init should refuse to overwrite: {error}"
+    );
+
+    // Initializing again after removing the config must preserve user edits
+    // to the reserved tree's ignore file.
+    fixture.write(".tack/.gitignore", "/custom-cache/\n");
+    std::fs::remove_file(fixture.root.join("tack.json")).unwrap();
+    fixture.expect_ok(Command::Init);
+    assert_eq!(
+        fixture.read(".tack/.gitignore").unwrap(),
+        "/custom-cache/\n"
     );
 }
 
@@ -57,24 +88,24 @@ fn update_locks_and_sync_writes_outputs() {
 
     // Pending changes are reported without writing anything.
     assert_eq!(fixture.run(Command::Check).unwrap(), 1);
-    assert!(!fixture.exists(".tack/guide.md"));
+    assert!(!fixture.exists("vendor/guide.md"));
 
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".tack/guide.md").unwrap(),
+        fixture.read("vendor/guide.md").unwrap(),
         "---\ntitle: Guide\n---\n# Hello\n"
     );
     assert_eq!(
-        fixture.read(".tack/run.sh").unwrap(),
+        fixture.read("vendor/run.sh").unwrap(),
         "#!/bin/sh\necho hi\n"
     );
-    assert!(fixture.is_executable(".tack/run.sh"));
-    assert_eq!(fixture.read(".tack/templates/a.md").unwrap(), "# A\n");
-    assert_eq!(fixture.read(".tack/templates/b.txt").unwrap(), "B\n");
+    assert!(fixture.is_executable("vendor/run.sh"));
+    assert_eq!(fixture.read("vendor/templates/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read("vendor/templates/b.txt").unwrap(), "B\n");
 
     // The manifest records every owned output.
     let manifest: serde_json::Value =
-        serde_json::from_str(&fixture.read("tack.manifest").unwrap()).unwrap();
+        serde_json::from_str(&fixture.read(".tack/tack.manifest").unwrap()).unwrap();
     let outputs: Vec<&str> = manifest
         .as_array()
         .unwrap()
@@ -110,10 +141,10 @@ fn markdown_frontmatter_merges_global_then_per_output() {
     "guide": {{
       "from": "src",
       "path": "guide.md",
-      "to": ".tack/guide.md",
+      "to": "vendor/guide.md",
       "patch": {{"markdown": {{"frontmatter": {{"title": "Project guide"}}}}}}
     }},
-    "raw": {{"from": "src", "path": "raw.md", "to": ".tack/raw.md"}}
+    "raw": {{"from": "src", "path": "raw.md", "to": "vendor/raw.md"}}
   }}
 }}"#,
         source.path().display()
@@ -124,12 +155,12 @@ fn markdown_frontmatter_merges_global_then_per_output() {
 
     // Per-output values override global values; authored fields survive.
     assert_eq!(
-        fixture.read(".tack/guide.md").unwrap(),
+        fixture.read("vendor/guide.md").unwrap(),
         "---\ntitle: Project guide\nowner: platform\n---\nBody\n"
     );
     // Without patch.markdown the output is byte-for-byte identical.
     assert_eq!(
-        fixture.read(".tack/raw.md").unwrap(),
+        fixture.read("vendor/raw.md").unwrap(),
         "---\ntitle: Untouched\n---\nRaw\n"
     );
 }
@@ -156,7 +187,7 @@ fn source_frontmatter_false_discards_and_validates() {
 
     fixture.config(&with_output(
         r#""guide": {
-            "from": "src", "path": "guide.md", "to": ".tack/guide.md",
+            "from": "src", "path": "guide.md", "to": "vendor/guide.md",
             "patch": {"markdown": {"sourceFrontmatter": false}}
         }"#,
     ));
@@ -165,7 +196,7 @@ fn source_frontmatter_false_discards_and_validates() {
 
     // Authored fields are discarded even though the block was validated.
     assert_eq!(
-        fixture.read(".tack/guide.md").unwrap(),
+        fixture.read("vendor/guide.md").unwrap(),
         "---\nowner: platform\n---\nBody\n"
     );
 
@@ -174,11 +205,11 @@ fn source_frontmatter_false_discards_and_validates() {
     source.write("broken.md", "---\nnot a pair\n---\nBody\n");
     fixture.config(&with_output(
         r#""guide": {
-            "from": "src", "path": "guide.md", "to": ".tack/guide.md",
+            "from": "src", "path": "guide.md", "to": "vendor/guide.md",
             "patch": {"markdown": {"sourceFrontmatter": false}}
         },
         "broken": {
-            "from": "src", "path": "broken.md", "to": ".tack/broken.md",
+            "from": "src", "path": "broken.md", "to": "vendor/broken.md",
             "patch": {"markdown": {"sourceFrontmatter": false}}
         }"#,
     ));
@@ -217,7 +248,7 @@ fn directory_output_patches_only_the_entry_file() {
     "templates": {{
       "from": "src",
       "path": "templates",
-      "to": ".tack/templates",
+      "to": "vendor/templates",
       "patch": {{"markdown": {{"entryFile": "readme.md", "frontmatter": {{"owner": "platform"}}}}}}
     }}
   }}
@@ -229,12 +260,12 @@ fn directory_output_patches_only_the_entry_file() {
     fixture.expect_ok(common::sync(false));
 
     assert_eq!(
-        fixture.read(".tack/templates/readme.md").unwrap(),
+        fixture.read("vendor/templates/readme.md").unwrap(),
         "---\ntitle: Readme\nowner: platform\n---\n# Readme\n"
     );
     // Non-entry files are copied verbatim, CRLF included.
     assert_eq!(
-        fixture.read(".tack/templates/data.txt").unwrap(),
+        fixture.read("vendor/templates/data.txt").unwrap(),
         "line1\r\nline2\r\n"
     );
 }
@@ -251,7 +282,7 @@ fn hand_edits_conflict_until_forced() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "guide": {{"from": "src", "path": "guide.md", "to": ".tack/guide.md"}}
+    "guide": {{"from": "src", "path": "guide.md", "to": "vendor/guide.md"}}
   }}
 }}"#,
         source.path().display()
@@ -261,7 +292,7 @@ fn hand_edits_conflict_until_forced() {
     fixture.expect_ok(common::sync(false));
 
     // A hand edit conflicts with the manifest.
-    fixture.write(".tack/guide.md", "# Hand edit\n");
+    fixture.write("vendor/guide.md", "# Hand edit\n");
     let error = fixture.expect_err(common::sync(false));
     assert!(
         error.contains("refusing to overwrite hand edits"),
@@ -271,7 +302,7 @@ fn hand_edits_conflict_until_forced() {
 
     // --force restores the managed content.
     fixture.expect_ok(common::sync(true));
-    assert_eq!(fixture.read(".tack/guide.md").unwrap(), "# Hello\n");
+    assert_eq!(fixture.read("vendor/guide.md").unwrap(), "# Hello\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -288,15 +319,15 @@ fn dropped_outputs_are_deleted_as_orphans() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}},
-    "b": {{"from": "src", "path": "b.md", "to": ".tack/b.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}},
+    "b": {{"from": "src", "path": "b.md", "to": "vendor/b.md"}}
   }}
 }}"#,
         source.path().display()
     ));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".tack/a.md"));
+    assert!(fixture.exists("vendor/a.md"));
 
     // Drop output `a` from the configuration.
     fixture.config(&format!(
@@ -306,18 +337,18 @@ fn dropped_outputs_are_deleted_as_orphans() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "b": {{"from": "src", "path": "b.md", "to": ".tack/b.md"}}
+    "b": {{"from": "src", "path": "b.md", "to": "vendor/b.md"}}
   }}
 }}"#,
         source.path().display()
     ));
     assert_eq!(fixture.run(Command::Check).unwrap(), 1);
     fixture.expect_ok(common::sync(false));
-    assert!(!fixture.exists(".tack/a.md"));
-    assert!(fixture.exists(".tack/b.md"));
+    assert!(!fixture.exists("vendor/a.md"));
+    assert!(fixture.exists("vendor/b.md"));
 
     // The manifest no longer records the orphan.
-    let manifest = fixture.read("tack.manifest").unwrap();
+    let manifest = fixture.read(".tack/tack.manifest").unwrap();
     assert!(!manifest.contains("\"a\""), "manifest: {manifest}");
 }
 
@@ -333,7 +364,7 @@ fn locally_added_files_are_kept_until_forced() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "templates": {{"from": "src", "path": "templates", "to": ".tack/templates"}}
+    "templates": {{"from": "src", "path": "templates", "to": "vendor/templates"}}
   }}
 }}"#,
         source.path().display()
@@ -343,27 +374,27 @@ fn locally_added_files_are_kept_until_forced() {
 
     // Files added inside the managed directory are locally added: a
     // normal sync keeps them and check reports them, without failing.
-    fixture.write(".tack/templates/extra.txt", "stray\n");
-    fixture.write(".tack/templates/nested/deep.txt", "stray\n");
+    fixture.write("vendor/templates/extra.txt", "stray\n");
+    fixture.write("vendor/templates/nested/deep.txt", "stray\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".tack/templates/extra.txt").unwrap(),
+        fixture.read("vendor/templates/extra.txt").unwrap(),
         "stray\n"
     );
-    assert!(fixture.exists(".tack/templates/nested/deep.txt"));
-    assert!(fixture.exists(".tack/templates/a.md"));
+    assert!(fixture.exists("vendor/templates/nested/deep.txt"));
+    assert!(fixture.exists("vendor/templates/a.md"));
 
     // `--force` removes them.
     fixture.expect_ok(common::sync(true));
-    assert!(!fixture.exists(".tack/templates/extra.txt"));
-    assert!(!fixture.exists(".tack/templates/nested/deep.txt"));
-    assert!(!fixture.exists(".tack/templates/nested"));
-    assert!(fixture.exists(".tack/templates/a.md"));
+    assert!(!fixture.exists("vendor/templates/extra.txt"));
+    assert!(!fixture.exists("vendor/templates/nested/deep.txt"));
+    assert!(!fixture.exists("vendor/templates/nested"));
+    assert!(fixture.exists("vendor/templates/a.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // The manifest still records only the planned file.
-    let manifest = fixture.read("tack.manifest").unwrap();
+    let manifest = fixture.read(".tack/tack.manifest").unwrap();
     assert!(!manifest.contains("extra.txt"), "manifest: {manifest}");
 }
 
@@ -380,14 +411,14 @@ fn files_removed_upstream_are_removed_by_normal_sync() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "templates": {{"from": "src", "path": "templates", "to": ".tack/templates"}}
+    "templates": {{"from": "src", "path": "templates", "to": "vendor/templates"}}
   }}
 }}"#,
         source.path().display()
     ));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
-    assert!(fixture.exists(".tack/templates/b.md"));
+    assert!(fixture.exists("vendor/templates/b.md"));
 
     // Removing a file upstream turns its output into an upstream removal
     // candidate: a normal sync removes it.
@@ -395,8 +426,8 @@ fn files_removed_upstream_are_removed_by_normal_sync() {
     fixture.expect_ok(common::update(None));
     assert_eq!(fixture.run(Command::Check).unwrap(), 1);
     fixture.expect_ok(common::sync(false));
-    assert!(!fixture.exists(".tack/templates/b.md"));
-    assert!(fixture.exists(".tack/templates/a.md"));
+    assert!(!fixture.exists("vendor/templates/b.md"));
+    assert!(fixture.exists("vendor/templates/a.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -413,7 +444,7 @@ fn hand_edited_files_awaiting_upstream_removal_conflict() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "templates": {{"from": "src", "path": "templates", "to": ".tack/templates"}}
+    "templates": {{"from": "src", "path": "templates", "to": "vendor/templates"}}
   }}
 }}"#,
         source.path().display()
@@ -425,20 +456,20 @@ fn hand_edited_files_awaiting_upstream_removal_conflict() {
     // sync refuses without --force and keeps the local edit.
     std::fs::remove_file(source.path().join("templates/b.md")).unwrap();
     fixture.expect_ok(common::update(None));
-    fixture.write(".tack/templates/b.md", "# Hand edit\n");
+    fixture.write("vendor/templates/b.md", "# Hand edit\n");
     let error = fixture.expect_err(common::sync(false));
     assert!(
         error.contains("refusing to overwrite hand edits"),
         "a hand-edited file removed upstream should conflict: {error}"
     );
     assert_eq!(
-        fixture.read(".tack/templates/b.md").unwrap(),
+        fixture.read("vendor/templates/b.md").unwrap(),
         "# Hand edit\n"
     );
 
     // Forcing removes it, restoring the upstream shape.
     fixture.expect_ok(common::sync(true));
-    assert!(!fixture.exists(".tack/templates/b.md"));
+    assert!(!fixture.exists("vendor/templates/b.md"));
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 }
 
@@ -466,7 +497,7 @@ fn source_changes_require_update_and_then_sync() {
     fixture.expect_ok(common::update(None));
     assert_eq!(fixture.run(Command::Check).unwrap(), 1);
     fixture.expect_ok(common::sync(false));
-    assert_eq!(fixture.read(".tack/guide.md").unwrap(), "# V2\n");
+    assert_eq!(fixture.read("vendor/guide.md").unwrap(), "# V2\n");
 }
 
 #[test]
@@ -481,8 +512,8 @@ fn project_root_input_lock_stays_stable_across_sync() {
     "project": {"type": "local", "path": "."}
   },
   "outputs": {
-    "docs": {"from": "project", "path": "docs/readme.md", "to": ".tack/docs.md"},
-    "docs2": {"from": "project", "path": "docs/readme.md", "to": ".tack/docs2.md"}
+    "docs": {"from": "project", "path": "docs/readme.md", "to": "vendor/docs.md"},
+    "docs2": {"from": "project", "path": "docs/readme.md", "to": "vendor/docs2.md"}
   },
   "patch2": {}
 }"#,
@@ -503,15 +534,15 @@ fn project_root_input_lock_stays_stable_across_sync() {
     "project": {"type": "local", "path": "."}
   },
   "outputs": {
-    "docs": {"from": "project", "path": "docs/readme.md", "to": ".tack/docs.md"}
+    "docs": {"from": "project", "path": "docs/readme.md", "to": "vendor/docs.md"}
   }
 }"#,
     );
     fixture.expect_ok(common::update(None));
-    let lock_v1 = fixture.read("tack.lock").unwrap();
+    let lock_v1 = fixture.read(".tack/tack.lock").unwrap();
     fixture.expect_ok(common::sync(false));
     fixture.expect_ok(common::update(None));
-    let lock_v2 = fixture.read("tack.lock").unwrap();
+    let lock_v2 = fixture.read(".tack/tack.lock").unwrap();
 
     // The tool's own writes (outputs, manifest, JSON targets) must not
     // destabilize the project input's tree hash.
@@ -566,7 +597,7 @@ fn show_and_render_preview_outputs() {
     "guide": {{
       "from": "src",
       "path": "guide.md",
-      "to": ".tack/guide.md",
+      "to": "vendor/guide.md",
       "patch": {{"markdown": {{"frontmatter": {{"title": "New"}}}}}}
     }}
   }}
@@ -577,16 +608,16 @@ fn show_and_render_preview_outputs() {
 
     // show --rendered previews the patched output without writing it.
     fixture.expect_ok(common::show_rendered("guide"));
-    assert!(!fixture.exists(".tack/guide.md"));
+    assert!(!fixture.exists("vendor/guide.md"));
 
     // render --out writes the full rendered tree outside the project.
     let out = tempfile::tempdir().unwrap();
     fixture.expect_ok(common::render(out.path()));
-    let rendered = std::fs::read_to_string(out.path().join(".tack/guide.md")).unwrap();
+    let rendered = std::fs::read_to_string(out.path().join("vendor/guide.md")).unwrap();
     assert_eq!(rendered, "---\ntitle: New\nowner: platform\n---\n# Hello\n");
     // The project itself is untouched: no manifest, no output.
-    assert!(!fixture.exists("tack.manifest"));
-    assert!(!fixture.exists(".tack/guide.md"));
+    assert!(!fixture.exists(".tack/tack.manifest"));
+    assert!(!fixture.exists("vendor/guide.md"));
 
     fixture.expect_ok(common::show("guide"));
 }
@@ -606,8 +637,8 @@ fn update_and_fetch_target_one_input() {
     "b": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "out_a": {{"from": "a", "path": "a.md", "to": ".tack/a.md"}},
-    "out_b": {{"from": "b", "path": "b.md", "to": ".tack/b.md"}}
+    "out_a": {{"from": "a", "path": "a.md", "to": "vendor/a.md"}},
+    "out_b": {{"from": "b", "path": "b.md", "to": "vendor/b.md"}}
   }}
 }}"#,
         a.path().display(),
@@ -636,12 +667,12 @@ fn update_and_fetch_target_one_input() {
 
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
-    let lock_v1 = fixture.read("tack.lock").unwrap();
+    let lock_v1 = fixture.read(".tack/tack.lock").unwrap();
 
     // Changing input `b` and updating only `a` keeps `b` stale.
     b.write("b.md", "# B2\n");
     fixture.expect_ok(common::update(Some("a")));
-    assert_eq!(fixture.read("tack.lock").unwrap(), lock_v1);
+    assert_eq!(fixture.read(".tack/tack.lock").unwrap(), lock_v1);
     let error = fixture.expect_err(Command::Check);
     assert!(
         error.contains("changed since it was locked"),
@@ -651,7 +682,7 @@ fn update_and_fetch_target_one_input() {
     // Updating `b` alone brings the project back in line.
     fixture.expect_ok(common::update(Some("b")));
     fixture.expect_ok(common::sync(false));
-    assert_eq!(fixture.read(".tack/b.md").unwrap(), "# B2\n");
+    assert_eq!(fixture.read("vendor/b.md").unwrap(), "# B2\n");
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // Fetching one input verifies it against the lock.

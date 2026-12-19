@@ -18,7 +18,7 @@ use std::ops::{Deref, DerefMut};
 ///
 /// serde's derived struct handling already fails on repeated fields, but
 /// plain maps silently keep the last occurrence. Names in `tack.json` and
-/// `tack.lock` are stable identifiers, so a repeated key is a mistake that
+/// `.tack/tack.lock` are stable identifiers, so a repeated key is a mistake that
 /// must fail loudly instead of shadowing an entry.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]

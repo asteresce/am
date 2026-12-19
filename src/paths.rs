@@ -1,6 +1,85 @@
 //! Validated project-relative paths and related helpers.
 
 use anyhow::{Result, ensure};
+use std::path::{Path, PathBuf};
+
+/// Tool-owned state directory at the project root.
+pub const TACK_DIR: &str = ".tack";
+
+/// Project-relative state paths, relative to the project root.
+pub const LOCK_PATH: &str = ".tack/tack.lock";
+pub const MANIFEST_PATH: &str = ".tack/tack.manifest";
+pub const GITIGNORE_PATH: &str = ".tack/.gitignore";
+
+/// The project-local cache directory.
+pub fn tack_dir(root: &Path) -> PathBuf {
+    root.join(TACK_DIR)
+}
+
+/// The project-local cache directory.
+pub fn cache_dir(root: &Path) -> PathBuf {
+    tack_dir(root).join("cache")
+}
+
+/// Whether a project-relative path is the reserved `.tack/` tree or lies
+/// underneath it.
+pub fn is_reserved(path: &str) -> bool {
+    is_within(TACK_DIR, path)
+}
+
+/// Reject a project-relative path that overlaps the reserved `.tack/` tree.
+pub fn ensure_not_reserved(path: &str, what: &str) -> Result<()> {
+    ensure!(
+        !is_reserved(path),
+        "{what} `{path}` overlaps the reserved `{TACK_DIR}/` tree"
+    );
+    Ok(())
+}
+
+/// Whether a file name is a Tack atomic-write temporary. Both the original
+/// numeric PID form and the current PID-plus-serial form are recognized;
+/// unrelated names such as `.config.tack-tmp-backup` are not.
+pub fn is_atomic_temporary_name(name: &str) -> bool {
+    let Some(marker) = name.rfind(".tack-tmp-") else {
+        return false;
+    };
+    if !name.starts_with('.') {
+        return false;
+    }
+    let suffix = &name[marker + ".tack-tmp-".len()..];
+    let mut parts = suffix.split('-');
+    let Some(pid) = parts.next() else {
+        return false;
+    };
+    if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    match parts.next() {
+        None => true,
+        Some(serial) => {
+            !serial.is_empty()
+                && serial.bytes().all(|byte| byte.is_ascii_digit())
+                && parts.next().is_none()
+        }
+    }
+}
+
+/// Lexically normalize an absolute path without accessing the filesystem.
+/// Relative paths are returned unchanged.
+pub fn normalize_absolute(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
 
 /// Validate a strict project-relative path used for output destinations,
 /// JSON patch targets, and Markdown entry files.
@@ -131,5 +210,35 @@ mod tests {
     fn strip_base_returns_remainder() {
         assert_eq!(strip_base("a", "a/b/c"), "b/c");
         assert_eq!(strip_base("a", "a"), "");
+    }
+
+    #[test]
+    fn project_paths_and_reserved_boundaries_are_stable() {
+        let root = Path::new("/project");
+        assert_eq!(tack_dir(root), PathBuf::from("/project/.tack"));
+        assert_eq!(cache_dir(root), PathBuf::from("/project/.tack/cache"));
+        assert_eq!(LOCK_PATH, ".tack/tack.lock");
+        assert_eq!(MANIFEST_PATH, ".tack/tack.manifest");
+        assert_eq!(GITIGNORE_PATH, ".tack/.gitignore");
+        for path in [".tack", ".tack/tack.lock", ".tack/cache/repo.git"] {
+            assert!(is_reserved(path), "`{path}` should be reserved");
+            assert!(ensure_not_reserved(path, "destination").is_err());
+        }
+        for path in [".tackish", "vendor/.tack", "foo/.tackish"] {
+            assert!(!is_reserved(path), "`{path}` should be allowed");
+            assert!(ensure_not_reserved(path, "destination").is_ok());
+        }
+    }
+
+    #[test]
+    fn normalize_absolute_collapses_dot_and_parent_components() {
+        assert_eq!(
+            normalize_absolute(Path::new("/project/vendor/../.tack/cache")),
+            PathBuf::from("/project/.tack/cache")
+        );
+        assert_eq!(
+            normalize_absolute(Path::new("/project/./tack.json")),
+            PathBuf::from("/project/tack.json")
+        );
     }
 }

@@ -12,26 +12,20 @@ use std::process::Command as Process;
 use tack::cli::Command;
 use tack::commands::{self, Options};
 
-/// A throwaway project with its own Git cache.
+/// A throwaway project with its own project-local Git cache.
 pub struct Fixture {
     /// Project root containing `tack.json`.
     pub root: PathBuf,
-    /// Isolated Git cache root.
-    pub cache: PathBuf,
     _project: tempfile::TempDir,
-    _cache: tempfile::TempDir,
 }
 
 impl Fixture {
     /// Create an empty project.
     pub fn new() -> Fixture {
         let project = tempfile::tempdir().expect("failed to create the project directory");
-        let cache = tempfile::tempdir().expect("failed to create the cache directory");
         Fixture {
             root: project.path().to_path_buf(),
-            cache: cache.path().to_path_buf(),
             _project: project,
-            _cache: cache,
         }
     }
 
@@ -59,6 +53,11 @@ impl Fixture {
     /// Read a project-relative file, `None` when it does not exist.
     pub fn read(&self, rel: &str) -> Option<String> {
         fs::read_to_string(self.root.join(rel)).ok()
+    }
+
+    /// Read a project-relative file as bytes, `None` when it does not exist.
+    pub fn read_bytes(&self, rel: &str) -> Option<Vec<u8>> {
+        fs::read(self.root.join(rel)).ok()
     }
 
     /// Whether a project-relative path exists.
@@ -92,7 +91,6 @@ impl Fixture {
             command,
             &Options {
                 root: self.root.clone(),
-                cache_root: self.cache.clone(),
                 palette: tack::ui::Palette::plain(),
             },
         )
@@ -207,7 +205,7 @@ pub fn head(dir: &Path) -> String {
 
 /// Delete the cached repository of a URL so the input looks unfetched.
 pub fn drop_cache(fixture: &Fixture, url: &str) {
-    let dir = tack::input::git::repo_dir(&fixture.cache, url);
+    let dir = tack::input::git::repo_dir(&fixture.root, url);
     if dir.exists() {
         fs::remove_dir_all(dir).expect("failed to drop the cached repository");
     }

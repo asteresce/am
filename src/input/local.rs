@@ -63,6 +63,16 @@ fn walk(
         let file_type = entry
             .file_type()
             .with_context(|| format!("failed to inspect `{}`", entry.path().display()))?;
+        let project_file_rel = project_rel.map(|base| crate::paths::join(Some(base), &child_rel));
+        let excluded = project_file_rel
+            .as_deref()
+            .is_some_and(|rel| exclusions.contains(rel));
+        if excluded && !file_type.is_dir() {
+            // Exact exclusions cover state and output paths. The temporary
+            // file pattern only excludes files, never a legitimate directory
+            // whose name happens to resemble an old atomic-write leftover.
+            continue;
+        }
         if file_type.is_symlink() {
             bail!(
                 "symlinks are not supported in local inputs: `{}`",
@@ -70,6 +80,15 @@ fn walk(
             );
         }
         if file_type.is_dir() {
+            if project_file_rel
+                .as_deref()
+                .is_some_and(|rel| exclusions.contains_dir(rel))
+            {
+                // Skip excluded directories before descending into them. This
+                // keeps the reserved `.tack/` cache entirely out of local
+                // snapshots, including when it contains many objects.
+                continue;
+            }
             walk(
                 &entry.path(),
                 &child_rel,
@@ -86,19 +105,17 @@ fn walk(
             entry.path().display()
         );
 
-        let project_file_rel = match project_rel {
-            Some(base) => crate::paths::join(Some(base), &child_rel),
-            None => child_rel.clone(),
-        };
-        if exclusions.contains(&project_file_rel) {
-            continue;
-        }
-
         let bytes = std::fs::read(entry.path())
             .with_context(|| format!("failed to read `{}`", entry.path().display()))?;
         let executable = is_executable(&entry.path())?;
         hasher.add_file(&child_rel, executable, &bytes);
-        files.insert(child_rel, SnapshotFile { bytes, executable });
+        files.insert(
+            child_rel,
+            SnapshotFile {
+                bytes: std::sync::Arc::new(bytes),
+                executable,
+            },
+        );
     }
     Ok(())
 }

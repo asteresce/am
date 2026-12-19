@@ -1,6 +1,6 @@
-//! Typed model of `tack.lock`.
+//! Typed model of `.tack/tack.lock`.
 //!
-//! Records resolved inputs. `update` changes only `tack.lock`.
+//! Records resolved inputs. `update` changes only `.tack/tack.lock`.
 //!
 //! Local inputs are locked with a deterministic SHA-256 tree hash covering
 //! sorted relative paths, file bytes, and executable bits. Git inputs are
@@ -47,18 +47,22 @@ pub enum LockedInput {
     },
 }
 
-/// The name of the lock file at the project root.
+/// The name of the lock file inside `.tack/`.
 pub const LOCK_FILE: &str = "tack.lock";
 
 impl LockFile {
     /// Path of the lock file inside a project root.
     pub fn path(root: &Path) -> std::path::PathBuf {
-        root.join(LOCK_FILE)
+        crate::paths::tack_dir(root).join(LOCK_FILE)
     }
 
     /// Load the lock file, returning `None` when it does not exist.
     pub fn load(root: &Path) -> Result<Option<LockFile>> {
+        if !crate::fsx::real_dir_optional(root, crate::paths::TACK_DIR, "state directory")? {
+            return Ok(None);
+        }
         let path = Self::path(root);
+        crate::fsx::refuse_symlinks(root, crate::paths::LOCK_PATH, "lock file", true)?;
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -73,15 +77,43 @@ impl LockFile {
             "unsupported lock version {} (expected 1)",
             lock.version
         );
+        for (name, input) in lock.inputs.iter() {
+            if let LockedInput::Git { rev, tree, .. } = input {
+                anyhow::ensure!(
+                    crate::input::git::is_commit_sha(rev),
+                    "invalid lock file `{}`: input `{name}` has invalid commit `{rev}`",
+                    path.display()
+                );
+                let tree_sha = tree
+                    .strip_prefix(crate::input::git::TREE_PREFIX)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "invalid lock file `{}`: input `{name}` has malformed tree id `{tree}`",
+                            path.display()
+                        )
+                    })?;
+                anyhow::ensure!(
+                    crate::input::git::is_commit_sha(tree_sha),
+                    "invalid lock file `{}`: input `{name}` has invalid tree id `{tree}`",
+                    path.display()
+                );
+            }
+        }
         Ok(Some(lock))
     }
 
     /// Write the lock file atomically.
     pub fn save(&self, root: &Path) -> Result<()> {
+        crate::fsx::ensure_real_dir(root, crate::paths::TACK_DIR, "state directory")?;
         let mut json =
             serde_json::to_string_pretty(self).with_context(|| "failed to serialize tack.lock")?;
         json.push('\n');
-        crate::fsx::write_atomic_under(root, LOCK_FILE, "lock file", json.as_bytes(), false)
+        crate::fsx::write_atomic_state_under(
+            root,
+            crate::paths::LOCK_PATH,
+            "lock file",
+            json.as_bytes(),
+        )
     }
 
     /// Whether the lock mirrors the configured inputs exactly.

@@ -68,8 +68,8 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     "self": {{"type": "git", "url": "{url}", "ref": "main"}}
   }},
   "outputs": {{
-    "guide": {{"from": "self", "path": "guide.md", "to": ".tack/guide.md"}},
-    "script": {{"from": "self", "path": "run.sh", "to": ".tack/run.sh"}}
+    "guide": {{"from": "self", "path": "guide.md", "to": "vendor/guide.md"}},
+    "script": {{"from": "self", "path": "run.sh", "to": "vendor/run.sh"}}
   }}
 }}"#
         )
@@ -80,7 +80,7 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     fixture.config(&config(&scp_url));
     fixture.expect_ok(common::update(None));
     let lock: serde_json::Value =
-        serde_json::from_str(&fixture.read("tack.lock").unwrap()).unwrap();
+        serde_json::from_str(&fixture.read(".tack/tack.lock").unwrap()).unwrap();
     assert!(
         lock["inputs"]["self"]["tree"]
             .as_str()
@@ -89,17 +89,22 @@ fn ssh_urls_resolve_fetch_and_sync_offline() {
     );
     fixture.expect_ok(common::sync(false));
     assert_eq!(
-        fixture.read(".tack/guide.md").unwrap(),
+        fixture.read("vendor/guide.md").unwrap(),
         "---\ntitle: Guide\n---\n# Hello\n"
     );
-    assert!(fixture.is_executable(".tack/run.sh"));
+    assert!(fixture.is_executable("vendor/run.sh"));
 
     // fetch re-acquires the locked commit through the shim after the
     // cache is dropped, without touching state files.
     drop_cache(&fixture, &scp_url);
-    let lock_before = fixture.read("tack.lock").unwrap();
+    let lock_before = fixture.read_bytes(".tack/tack.lock").unwrap();
+    let manifest_before = fixture.read_bytes(".tack/tack.manifest").unwrap();
     fixture.expect_ok(common::fetch(None));
-    assert_eq!(fixture.read("tack.lock").unwrap(), lock_before);
+    assert_eq!(fixture.read_bytes(".tack/tack.lock").unwrap(), lock_before);
+    assert_eq!(
+        fixture.read_bytes(".tack/tack.manifest").unwrap(),
+        manifest_before
+    );
     assert_eq!(fixture.run(Command::Check).unwrap(), 0);
 
     // The ssh:// URL form is a different input identity: the lock goes

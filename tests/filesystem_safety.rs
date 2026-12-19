@@ -46,15 +46,15 @@ fn base_fixture() -> (Fixture, Source) {
 fn symlinked_output_root_is_refused() {
     let (fixture, source) = base_fixture();
     let outside = tempfile::tempdir().unwrap();
-    fixture.config(&config_with(source.path(), &dir_output(".tack/templates")));
+    fixture.config(&config_with(source.path(), &dir_output("vendor/templates")));
     fixture.expect_ok(common::update(None));
 
     // The managed destination root is replaced by a symlink to an
     // outside directory: discovery and sync refuse to follow it.
     // (`render` is unaffected: it never reads or writes project
     // destinations.)
-    fs::create_dir_all(fixture.root.join(".tack")).unwrap();
-    symlink(outside.path(), fixture.root.join(".tack/templates")).unwrap();
+    fs::create_dir_all(fixture.root.join("vendor")).unwrap();
+    symlink(outside.path(), fixture.root.join("vendor/templates")).unwrap();
 
     for command in [Command::Check, common::sync(false)] {
         let error = fixture.expect_err(command);
@@ -73,7 +73,7 @@ fn symlinked_output_root_is_refused() {
 #[test]
 fn symlinked_nested_directory_inside_managed_output_is_refused() {
     let (fixture, source) = base_fixture();
-    fixture.config(&config_with(source.path(), &dir_output(".tack/templates")));
+    fixture.config(&config_with(source.path(), &dir_output("vendor/templates")));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
@@ -81,7 +81,7 @@ fn symlinked_nested_directory_inside_managed_output_is_refused() {
     // fails loudly instead of traversing it.
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("evil.txt"), "stolen\n").unwrap();
-    symlink(outside.path(), fixture.root.join(".tack/templates/linked")).unwrap();
+    symlink(outside.path(), fixture.root.join("vendor/templates/linked")).unwrap();
 
     let error = fixture.expect_err(Command::Check);
     assert!(
@@ -94,7 +94,7 @@ fn symlinked_nested_directory_inside_managed_output_is_refused() {
         "sync must refuse the same symlink: {error}"
     );
     // The planned file is untouched, and nothing followed the link.
-    assert_eq!(fixture.read(".tack/templates/a.md").unwrap(), "# A\n");
+    assert_eq!(fixture.read("vendor/templates/a.md").unwrap(), "# A\n");
     assert!(outside.path().join("evil.txt").exists());
 }
 
@@ -102,12 +102,12 @@ fn symlinked_nested_directory_inside_managed_output_is_refused() {
 fn symlinked_destination_parent_is_refused_for_writes() {
     let (fixture, source) = base_fixture();
     let outside = tempfile::tempdir().unwrap();
-    fixture.config(&config_with(source.path(), &file_output(".tack/guide.md")));
+    fixture.config(&config_with(source.path(), &file_output("vendor/guide.md")));
     fixture.expect_ok(common::update(None));
 
     // The parent of a planned file is a symlink: no command may write
     // through it.
-    symlink(outside.path(), fixture.root.join(".tack")).unwrap();
+    symlink(outside.path(), fixture.root.join("vendor")).unwrap();
     let error = fixture.expect_err(common::sync(false));
     assert!(
         error.contains("symlink"),
@@ -119,7 +119,7 @@ fn symlinked_destination_parent_is_refused_for_writes() {
     );
     // The symlink itself is left in place: refuse, never repair.
     assert!(
-        fs::symlink_metadata(fixture.root.join(".tack"))
+        fs::symlink_metadata(fixture.root.join("vendor"))
             .unwrap()
             .is_symlink()
     );
@@ -128,7 +128,7 @@ fn symlinked_destination_parent_is_refused_for_writes() {
 #[test]
 fn symlink_replacing_a_planned_file_is_refused() {
     let (fixture, source) = base_fixture();
-    fixture.config(&config_with(source.path(), &file_output(".tack/guide.md")));
+    fixture.config(&config_with(source.path(), &file_output("vendor/guide.md")));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
@@ -136,10 +136,10 @@ fn symlink_replacing_a_planned_file_is_refused() {
     // it, so sync fails loudly instead of reconciling through it.
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("decoy.md"), "decoy\n").unwrap();
-    fs::remove_file(fixture.root.join(".tack/guide.md")).unwrap();
+    fs::remove_file(fixture.root.join("vendor/guide.md")).unwrap();
     symlink(
         outside.path().join("decoy.md"),
-        fixture.root.join(".tack/guide.md"),
+        fixture.root.join("vendor/guide.md"),
     )
     .unwrap();
 
@@ -172,7 +172,7 @@ fn symlinked_json_targets_are_refused() {
   "outputs": {{{}}}
 }}"#,
         source.path().display(),
-        file_output(".tack/guide.md")
+        file_output("vendor/guide.md")
     );
     fixture.config(&config);
     fixture.expect_ok(common::update(None));
@@ -209,14 +209,14 @@ fn symlinked_json_targets_are_refused() {
 #[test]
 fn special_files_inside_managed_directories_fail_loudly() {
     let (fixture, source) = base_fixture();
-    fixture.config(&config_with(source.path(), &dir_output(".tack/templates")));
+    fixture.config(&config_with(source.path(), &dir_output("vendor/templates")));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
     // A FIFO inside the managed directory is an error, never a silent
     // traversal target or something sync "manages".
     let status = std::process::Command::new("mkfifo")
-        .arg(fixture.root.join(".tack/templates/pipe"))
+        .arg(fixture.root.join("vendor/templates/pipe"))
         .status()
         .expect("mkfifo should be available on Unix");
     assert!(status.success(), "mkfifo should succeed");
@@ -231,7 +231,7 @@ fn special_files_inside_managed_directories_fail_loudly() {
         error.contains("special file"),
         "sync must refuse special files: {error}"
     );
-    assert!(fixture.exists(".tack/templates/pipe"));
+    assert!(fixture.exists("vendor/templates/pipe"));
 }
 
 #[test]
@@ -239,8 +239,8 @@ fn orphan_removal_refuses_symlinked_paths() {
     let (fixture, source) = base_fixture();
     fixture.config(&config_with(
         source.path(),
-        r#""guide": {"from": "src", "path": "guide.md", "to": ".tack/guide.md"},
-           "other": {"from": "src", "path": "templates/a.md", "to": ".tack/other.md"}"#,
+        r#""guide": {"from": "src", "path": "guide.md", "to": "vendor/guide.md"},
+           "other": {"from": "src", "path": "templates/a.md", "to": "vendor/other.md"}"#,
     ));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
@@ -249,15 +249,15 @@ fn orphan_removal_refuses_symlinked_paths() {
     // refuse rather than remove through (or even remove) the link.
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("keep.md"), "keep\n").unwrap();
-    fs::remove_file(fixture.root.join(".tack/other.md")).unwrap();
+    fs::remove_file(fixture.root.join("vendor/other.md")).unwrap();
     symlink(
         outside.path().join("keep.md"),
-        fixture.root.join(".tack/other.md"),
+        fixture.root.join("vendor/other.md"),
     )
     .unwrap();
     fixture.config(&config_with(
         source.path(),
-        r#""guide": {"from": "src", "path": "guide.md", "to": ".tack/guide.md"}"#,
+        r#""guide": {"from": "src", "path": "guide.md", "to": "vendor/guide.md"}"#,
     ));
     fixture.expect_ok(common::update(None));
 
@@ -270,16 +270,30 @@ fn orphan_removal_refuses_symlinked_paths() {
 }
 
 #[test]
+fn render_refuses_reserved_tack_destination() {
+    let (fixture, source) = base_fixture();
+    fixture.config(&config_with(source.path(), &file_output("vendor/guide.md")));
+    fixture.expect_ok(common::update(None));
+
+    let error = fixture.expect_err(common::render(&fixture.root.join(".tack/rendered")));
+    assert!(
+        error.contains("reserved"),
+        "render may not write into `.tack/`: {error}"
+    );
+    assert!(!fixture.exists(".tack/rendered"));
+}
+
+#[test]
 fn render_refuses_symlinked_destination_components() {
     let (fixture, source) = base_fixture();
     let outside = tempfile::tempdir().unwrap();
-    fixture.config(&config_with(source.path(), &file_output(".tack/guide.md")));
+    fixture.config(&config_with(source.path(), &file_output("vendor/guide.md")));
     fixture.expect_ok(common::update(None));
 
     // The render destination contains a symlinked component: nothing
     // may be written through it.
     let out = tempfile::tempdir().unwrap();
-    symlink(outside.path(), out.path().join(".tack")).unwrap();
+    symlink(outside.path(), out.path().join("vendor")).unwrap();
     let error = fixture.expect_err(common::render(out.path()));
     assert!(
         error.contains("symlink"),
@@ -294,18 +308,18 @@ fn render_refuses_symlinked_destination_components() {
 #[test]
 fn tampered_manifest_paths_are_rejected() {
     let (fixture, source) = base_fixture();
-    fixture.config(&config_with(source.path(), &file_output(".tack/guide.md")));
+    fixture.config(&config_with(source.path(), &file_output("vendor/guide.md")));
     fixture.expect_ok(common::update(None));
     fixture.expect_ok(common::sync(false));
 
     // A hand-edited manifest with an escaping path must be rejected at
     // load time, before any removal follows it.
     let manifest: serde_json::Value =
-        serde_json::from_str(&fixture.read("tack.manifest").unwrap()).unwrap();
+        serde_json::from_str(&fixture.read(".tack/tack.manifest").unwrap()).unwrap();
     let mut tampered = manifest;
     tampered[0]["files"][0]["path"] = serde_json::json!("../outside.md");
     fixture.write(
-        "tack.manifest",
+        ".tack/tack.manifest",
         &serde_json::to_string_pretty(&tampered).unwrap(),
     );
 

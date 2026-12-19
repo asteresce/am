@@ -1,12 +1,12 @@
 //! Advisory guards against concurrent `tack` processes.
 //!
 //! State-changing commands hold an exclusive guard while they run, so two
-//! processes can never interleave writes to `tack.lock`, `tack.manifest`, or
-//! the Git cache. Guards are lock files in the system temporary
-//! directory, keyed by a hash of what they protect: the project root for
-//! state files, the repository URL for the cache. Keeping them outside
-//! the project avoids polluting local input snapshots, and the lock
-//! lives in the file handle, so a crashed process releases it
+//! processes can never interleave writes to `.tack/tack.lock`,
+//! `.tack/tack.manifest`, or the Git cache. Guards are lock files in the system
+//! temporary directory, keyed by a hash of what they protect: the project root
+//! for state files, the project cache repository path for the cache. Keeping
+//! them outside the project avoids polluting local input snapshots, and the
+//! lock lives in the file handle, so a crashed process releases it
 //! automatically.
 //!
 //! Lock ordering is fixed — a command may hold the project guard and
@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-/// An exclusively held guard. The lock is released when the value drops.
+/// An exclusively or shared held guard. The lock is released when the value drops.
 pub struct Guard {
     _file: File,
 }
@@ -52,10 +52,16 @@ impl Guard {
         Guard::acquire("project", &project_identity(root))
     }
 
-    /// Acquire the guard for one cached Git repository, serializing
-    /// fetches into it.
-    pub fn repository(url: &str) -> Result<Guard> {
-        Guard::acquire("git", url)
+    /// Acquire a shared project guard for cache-reading commands. Shared
+    /// readers coexist, but exclude every state-changing command.
+    pub fn project_shared(root: &Path) -> Result<Guard> {
+        Guard::acquire_shared("project", &project_identity(root))
+    }
+
+    /// Acquire the guard for one project-local cached Git repository,
+    /// serializing all mutation of that repository.
+    pub fn repository(git_dir: &Path) -> Result<Guard> {
+        Guard::acquire("git", &project_identity(git_dir))
     }
 
     /// Acquire the guard for a key, failing immediately when another
@@ -63,6 +69,15 @@ impl Guard {
     pub fn try_acquire(key: &str, identity: &str) -> Result<Guard> {
         let file = open(&guard_path(key, identity))?;
         file.try_lock()
+            .map_err(|_| anyhow::anyhow!("another `tack` process holds the `{key}` guard"))?;
+        Ok(Guard { _file: file })
+    }
+
+    /// Acquire a shared guard, failing immediately when an exclusive guard is
+    /// held.
+    pub fn try_acquire_shared(key: &str, identity: &str) -> Result<Guard> {
+        let file = open(&guard_path(key, identity))?;
+        file.try_lock_shared()
             .map_err(|_| anyhow::anyhow!("another `tack` process holds the `{key}` guard"))?;
         Ok(Guard { _file: file })
     }
@@ -78,6 +93,20 @@ impl Guard {
                 crate::ui::Palette::stderr().paint(crate::ui::Style::Dim, &note)
             );
             file.lock().context("failed to acquire the guard")?;
+        }
+        Ok(Guard { _file: file })
+    }
+
+    /// Acquire a shared guard, waiting while an exclusive guard is held.
+    fn acquire_shared(key: &str, identity: &str) -> Result<Guard> {
+        let file = open(&guard_path(key, identity))?;
+        if file.try_lock_shared().is_err() {
+            let note = format!("waiting for another `tack` process holding the `{key}` guard …");
+            eprintln!(
+                "{}",
+                crate::ui::Palette::stderr().paint(crate::ui::Style::Dim, &note)
+            );
+            file.lock_shared().context("failed to acquire the guard")?;
         }
         Ok(Guard { _file: file })
     }
@@ -116,5 +145,25 @@ mod tests {
         );
         drop(held);
         waiter.join().unwrap();
+    }
+
+    #[test]
+    fn repository_guards_are_scoped_by_project_path() {
+        let first = Path::new("/project-one/.tack/cache/same.git");
+        let second = Path::new("/project-two/.tack/cache/same.git");
+        let held = Guard::try_acquire("git", &project_identity(first)).unwrap();
+        assert!(Guard::try_acquire("git", &project_identity(first)).is_err());
+        assert!(Guard::try_acquire("git", &project_identity(second)).is_ok());
+        drop(held);
+    }
+
+    #[test]
+    fn shared_project_guards_coexist_but_exclude_writers() {
+        let first = Guard::try_acquire_shared("project", "shared-readers").unwrap();
+        let second = Guard::try_acquire_shared("project", "shared-readers").unwrap();
+        assert!(Guard::try_acquire("project", "shared-readers").is_err());
+        drop(first);
+        drop(second);
+        assert!(Guard::try_acquire("project", "shared-readers").is_ok());
     }
 }

@@ -6,7 +6,7 @@
 //! the working tree yields a [`Report`] of clean files, pending writes,
 //! hand-edit conflicts, upstream removals, locally added files, orphans,
 //! and pending JSON changes. `check` renders the report read-only; `sync`
-//! executes it and rewrites `tack.manifest`. JSON patches are applied to
+//! executes it and rewrites `.tack/tack.manifest`. JSON patches are applied to
 //! project-owned targets outside the manifest.
 //!
 //! Every path below the project root follows the symlink policy in
@@ -17,11 +17,12 @@ use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::config::{Config, GlobalMarkdownPatch, Output, OutputMarkdownPatch};
 use crate::fsx;
 use crate::hash;
-use crate::input::{self, Exclusions, Snapshot};
+use crate::input::{self, Exclusions, SnapshotCache};
 use crate::lock::LockFile;
 use crate::manifest::{self, Manifest, ManifestOutput};
 use crate::patch::{json as json_patch, markdown as markdown_patch};
@@ -31,8 +32,6 @@ use crate::paths::{join, strip_base};
 pub struct Prepared {
     /// Project root.
     pub root: PathBuf,
-    /// Git cache root.
-    pub cache_root: PathBuf,
     /// Validated configuration.
     pub config: Config,
     /// Fresh lock.
@@ -44,7 +43,7 @@ pub struct Prepared {
 impl Prepared {
     /// Load and validate the configuration, require a fresh lock, and
     /// compute exclusions. Offline: no network access.
-    pub fn new(root: &Path, cache_root: &Path) -> Result<Prepared> {
+    pub fn new(root: &Path) -> Result<Prepared> {
         let config = Config::load(root)?;
         crate::validate::validate_config(&config, root)?;
         let lock = match LockFile::load(root)? {
@@ -56,7 +55,7 @@ impl Prepared {
             },
             None => bail!(
                 "no `{}` found in `{}`; run `tack update`",
-                crate::lock::LOCK_FILE,
+                crate::paths::LOCK_PATH,
                 root.display()
             ),
         };
@@ -66,16 +65,18 @@ impl Prepared {
         let exclusions = Exclusions::from_config(&config);
         Ok(Prepared {
             root: root.to_path_buf(),
-            cache_root: cache_root.to_path_buf(),
             config,
             lock,
             exclusions,
         })
     }
 
-    /// Materialize one input offline, with memoization.
-    pub fn snapshot(&self, name: &str, cache: &mut BTreeMap<String, Snapshot>) -> Result<Snapshot> {
-        if let Some(snapshot) = cache.get(name) {
+    /// Materialize one input offline, memoized by its locked identity.
+    pub fn snapshot(&self, name: &str, cache: &mut SnapshotCache) -> Result<input::Snapshot> {
+        if let Some(snapshot) = self
+            .snapshot_key(name)?
+            .and_then(|key| cache.snapshots.get(&key))
+        {
             return Ok(snapshot.clone());
         }
         let input = self
@@ -94,10 +95,44 @@ impl Prepared {
             input,
             locked,
             &self.exclusions,
-            &self.cache_root,
+            &mut cache.validated_urls,
         )?;
-        cache.insert(name.to_string(), snapshot.clone());
+        if let Some(key) = self.snapshot_key(name)? {
+            cache.snapshots.insert(key, snapshot.clone());
+        }
         Ok(snapshot)
+    }
+
+    /// The identity used to share a snapshot across input names.
+    fn snapshot_key(&self, name: &str) -> Result<Option<input::SnapshotKey>> {
+        let input = self
+            .config
+            .inputs
+            .get(name)
+            .with_context(|| format!("unknown input `{name}`"))?;
+        let locked = self
+            .lock
+            .inputs
+            .get(name)
+            .with_context(|| format!("input `{name}` is not locked"))?;
+        Ok(match (input, locked) {
+            (
+                crate::config::Input::Git { url, .. },
+                crate::lock::LockedInput::Git { rev, tree, .. },
+            ) => Some(input::SnapshotKey::Git {
+                url: url.clone(),
+                rev: rev.clone(),
+                tree: tree.clone(),
+            }),
+            (
+                crate::config::Input::Local { path },
+                crate::lock::LockedInput::Local { tree, .. },
+            ) => Some(input::SnapshotKey::Local {
+                path: path.clone(),
+                tree: tree.clone(),
+            }),
+            _ => None,
+        })
     }
 }
 
@@ -107,7 +142,7 @@ pub struct PlannedFile {
     /// Project-relative destination path.
     pub dest: String,
     /// Final content bytes (after Markdown patching, if any).
-    pub content: Vec<u8>,
+    pub content: Arc<Vec<u8>>,
     /// `sha256:...` identifier of the content.
     pub hash: String,
     /// Whether the file is executable.
@@ -170,7 +205,7 @@ impl<'a> MarkdownOptions<'a> {
 }
 
 /// Compute the desired state of every output.
-pub fn build_plan(prepared: &Prepared, cache: &mut BTreeMap<String, Snapshot>) -> Result<Plan> {
+pub fn build_plan(prepared: &Prepared, cache: &mut SnapshotCache) -> Result<Plan> {
     let mut outputs = Vec::new();
     for (name, output) in prepared.config.outputs.iter() {
         outputs.push(plan_output(prepared, name, output, cache)?);
@@ -183,7 +218,7 @@ fn plan_output(
     prepared: &Prepared,
     name: &str,
     output: &Output,
-    cache: &mut BTreeMap<String, Snapshot>,
+    cache: &mut SnapshotCache,
 ) -> Result<PlannedOutput> {
     let snapshot = prepared.snapshot(&output.from, cache)?;
     let selection = snapshot
@@ -216,13 +251,15 @@ fn plan_output(
             .next()
             .expect("a file selection has exactly one file");
         let content = match markdown {
-            Some(markdown) => markdown_patch::apply_patch(
-                &file.bytes,
-                markdown.source_frontmatter,
-                markdown.global_frontmatter,
-                markdown.per_output_frontmatter,
-            )
-            .with_context(|| format!("output `{name}` entry `{path}`"))?,
+            Some(markdown) => Arc::new(
+                markdown_patch::apply_patch(
+                    &file.bytes,
+                    markdown.source_frontmatter,
+                    markdown.global_frontmatter,
+                    markdown.per_output_frontmatter,
+                )
+                .with_context(|| format!("output `{name}` entry `{path}`"))?,
+            ),
             None => file.bytes.clone(),
         };
         files.push(PlannedFile {
@@ -265,13 +302,15 @@ fn plan_output(
     for (path, file) in &selection.files {
         let content = if entry.as_deref() == Some(path.as_str()) {
             let markdown = markdown.as_ref().expect("entry implies markdown");
-            markdown_patch::apply_patch(
-                &file.bytes,
-                markdown.source_frontmatter,
-                markdown.global_frontmatter,
-                markdown.per_output_frontmatter,
+            Arc::new(
+                markdown_patch::apply_patch(
+                    &file.bytes,
+                    markdown.source_frontmatter,
+                    markdown.global_frontmatter,
+                    markdown.per_output_frontmatter,
+                )
+                .with_context(|| format!("output `{name}` entry `{path}`"))?,
             )
-            .with_context(|| format!("output `{name}` entry `{path}`"))?
         } else {
             file.bytes.clone()
         };
@@ -753,7 +792,7 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
                         .planned
                         .as_ref()
                         .expect("a write always has planned content");
-                    fsx::write_atomic_under(
+                    fsx::write_atomic_project_under(
                         root,
                         &planned.dest,
                         "managed file",
@@ -775,7 +814,7 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
                 }
                 Action::Conflict { .. } if force => {
                     if let Some(planned) = &file.planned {
-                        fsx::write_atomic_under(
+                        fsx::write_atomic_project_under(
                             root,
                             &planned.dest,
                             "managed file",
@@ -817,7 +856,7 @@ pub fn execute_sync(root: &Path, plan: &Plan, report: &Report, force: bool) -> R
     for pending in &report.json {
         let body = serde_json::to_string_pretty(&pending.merged)
             .with_context(|| format!("failed to serialize `{}`", pending.file))?;
-        fsx::write_atomic_under(
+        fsx::write_atomic_project_under(
             root,
             &pending.file,
             "JSON patch target",

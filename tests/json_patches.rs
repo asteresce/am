@@ -24,7 +24,7 @@ fn missing_targets_are_created_and_merged() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -40,7 +40,7 @@ fn missing_targets_are_created_and_merged() {
     assert_eq!(settings, serde_json::json!({"enabled": true}));
 
     // JSON patch targets are never recorded in the manifest.
-    let manifest = fixture.read("tack.manifest").unwrap();
+    let manifest = fixture.read(".tack/tack.manifest").unwrap();
     assert!(
         !manifest.contains("settings"),
         "the manifest must not record JSON targets: {manifest}"
@@ -66,7 +66,7 @@ fn objects_merge_arrays_union_scalars_replace() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -107,7 +107,7 @@ fn chunks_apply_globally_then_in_output_name_order() {
     "zeta": {{
       "from": "src",
       "path": "a.md",
-      "to": ".tack/zeta.md",
+      "to": "vendor/zeta.md",
       "patch": {{"json": [
         {{"file": "cfg/shared.json", "content": {{"order": ["zeta"]}}}}
       ]}}
@@ -115,7 +115,7 @@ fn chunks_apply_globally_then_in_output_name_order() {
     "alpha": {{
       "from": "src",
       "path": "b.md",
-      "to": ".tack/alpha.md",
+      "to": "vendor/alpha.md",
       "patch": {{"json": [
         {{"file": "cfg/shared.json", "content": {{"order": ["alpha"]}}}}
       ]}}
@@ -152,7 +152,7 @@ fn existing_targets_must_be_valid_json() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -184,7 +184,7 @@ fn render_excludes_json_patches() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -193,7 +193,7 @@ fn render_excludes_json_patches() {
 
     let out = tempfile::tempdir().unwrap();
     fixture.expect_ok(common::render(out.path()));
-    assert!(out.path().join(".tack/a.md").exists());
+    assert!(out.path().join("vendor/a.md").exists());
     assert!(
         !out.path().join("cfg/settings.json").exists(),
         "render must exclude JSON patches"
@@ -215,7 +215,7 @@ fn unrelated_keys_survive_scalar_overwrites() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -256,7 +256,7 @@ fn local_scalar_edits_at_patched_paths_are_overwritten() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()
@@ -290,7 +290,7 @@ fn repeated_syncs_are_idempotent_and_byte_stable() {
     "src": {{"type": "local", "path": "{}"}}
   }},
   "outputs": {{
-    "a": {{"from": "src", "path": "a.md", "to": ".tack/a.md"}}
+    "a": {{"from": "src", "path": "a.md", "to": "vendor/a.md"}}
   }}
 }}"#,
         source.path().display()

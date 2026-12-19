@@ -14,7 +14,7 @@ fn rejects(fixture: &Fixture, config: &str) -> String {
 }
 
 const INPUTS: &str = r#""inputs": {"src": {"type": "local", "path": "SRC"}}"#;
-const OUTPUT: &str = r#""outputs": {"out": {"from": "src", "path": "a.md", "to": ".tack/a.md"}}"#;
+const OUTPUT: &str = r#""outputs": {"out": {"from": "src", "path": "a.md", "to": "vendor/a.md"}}"#;
 
 fn base(src: &dyn std::fmt::Display) -> String {
     format!(
@@ -45,7 +45,7 @@ fn unknown_keys_are_rejected_everywhere() {
     let error = rejects(
         &fixture,
         &format!(
-            r#"{{"version": 1, {}, "outputs": {{"out": {{"from": "src", "path": "a.md", "to": ".tack/a.md", "bogus": 1}}}}}}"#,
+            r#"{{"version": 1, {}, "outputs": {{"out": {{"from": "src", "path": "a.md", "to": "vendor/a.md", "bogus": 1}}}}}}"#,
             INPUTS.replace("SRC", &src.path().display().to_string()),
         ),
     );
@@ -101,7 +101,7 @@ fn markdown_entry_rules_are_enforced() {
     // A whole-input selection is a directory and requires an entryFile.
     let error = rejects(
         &fixture,
-        &r#"{"version": 1, INPUTS, "outputs": {"out": {"from": "src", "to": ".tack/out",
+        &r#"{"version": 1, INPUTS, "outputs": {"out": {"from": "src", "to": "vendor/out",
             "patch": {"markdown": {"frontmatter": {"title": "T"}}}}}}"#
             .replace("INPUTS", &inputs),
     );
@@ -114,7 +114,7 @@ fn markdown_entry_rules_are_enforced() {
     let error = rejects(
         &fixture,
         &r#"{"version": 1, INPUTS, "outputs": {"out": {"from": "src", "path": "a.md",
-            "to": ".tack/a.md", "patch": {"markdown": {"entryFile": "a.md"}}}}}"#
+            "to": "vendor/a.md", "patch": {"markdown": {"entryFile": "a.md"}}}}}"#
             .replace("INPUTS", &inputs),
     );
     assert!(
@@ -126,7 +126,7 @@ fn markdown_entry_rules_are_enforced() {
     let error = rejects(
         &fixture,
         &r#"{"version": 1, INPUTS, "outputs": {"out": {"from": "src", "path": "docs",
-            "to": ".tack/out", "patch": {"markdown": {"entryFile": "readme.txt"}}}}}"#
+            "to": "vendor/out", "patch": {"markdown": {"entryFile": "readme.txt"}}}}}"#
             .replace("INPUTS", &inputs),
     );
     assert!(
@@ -138,7 +138,7 @@ fn markdown_entry_rules_are_enforced() {
     let error = rejects(
         &fixture,
         &r#"{"version": 1, INPUTS, "outputs": {"out": {"from": "src", "path": "docs",
-            "to": ".tack/out", "patch": {"markdown": {"entryFile": "../readme.md"}}}}}"#
+            "to": "vendor/out", "patch": {"markdown": {"entryFile": "../readme.md"}}}}}"#
             .replace("INPUTS", &inputs),
     );
     assert!(
@@ -157,8 +157,8 @@ fn output_paths_are_checked_for_collisions() {
         &fixture,
         &format!(
             r#"{{"version": 1, {}, "outputs": {{
-                "a": {{"from": "src", "path": "a.md", "to": ".tack/shared"}},
-                "b": {{"from": "src", "path": "b.md", "to": ".tack/shared"}}
+                "a": {{"from": "src", "path": "a.md", "to": "vendor/shared"}},
+                "b": {{"from": "src", "path": "b.md", "to": "vendor/shared"}}
             }}}}"#,
             INPUTS.replace("SRC", &src_path)
         ),
@@ -172,8 +172,8 @@ fn output_paths_are_checked_for_collisions() {
         &fixture,
         &format!(
             r#"{{"version": 1, {}, "outputs": {{
-                "a": {{"from": "src", "path": "a.md", "to": ".tack/tree"}},
-                "b": {{"from": "src", "path": "b.md", "to": ".tack/tree/inside.md"}}
+                "a": {{"from": "src", "path": "a.md", "to": "vendor/tree"}},
+                "b": {{"from": "src", "path": "b.md", "to": "vendor/tree/inside.md"}}
             }}}}"#,
             INPUTS.replace("SRC", &src_path)
         ),
@@ -201,7 +201,7 @@ fn output_paths_are_checked_for_collisions() {
         &fixture,
         &format!(
             r#"{{"version": 1, {}, "outputs": {{
-                "a": {{"from": "src", "path": "a.md", "to": "tack.lock"}}
+                "a": {{"from": "src", "path": "a.md", "to": "tack.json"}}
             }}}}"#,
             INPUTS.replace("SRC", &src_path)
         ),
@@ -253,7 +253,7 @@ fn json_patch_targets_are_validated() {
         &fixture,
         &format!(
             r#"{{"version": 1, "patch": {{"json": [
-                {{"file": "tack.lock", "content": {{"x": 1}}}}
+                {{"file": "tack.json", "content": {{"x": 1}}}}
             ]}}, {}, {}}}"#,
             INPUTS.replace("SRC", &src_path),
             OUTPUT
@@ -268,8 +268,8 @@ fn json_patch_targets_are_validated() {
         &fixture,
         &format!(
             r#"{{"version": 1, {}, "outputs": {{
-                "out": {{"from": "src", "path": "a.md", "to": ".tack/a.md", "patch": {{"json": [
-                    {{"file": ".tack/a.md", "content": {{"x": 1}}}}
+                "out": {{"from": "src", "path": "a.md", "to": "vendor/a.md", "patch": {{"json": [
+                    {{"file": "vendor/a.md", "content": {{"x": 1}}}}
                 ]}}}}
             }}}}"#,
             INPUTS.replace("SRC", &src_path)
@@ -293,6 +293,50 @@ fn json_patch_targets_are_validated() {
     assert!(
         error.contains("traverses"),
         "traversing JSON targets should fail: {error}"
+    );
+}
+
+#[test]
+fn reserved_tack_paths_are_rejected() {
+    let fixture = Fixture::new();
+    let src = Source::new();
+    let inputs = INPUTS.replace("SRC", &src.path().display().to_string());
+
+    let error = rejects(
+        &fixture,
+        &format!(
+            r#"{{"version": 1, {}, "outputs": {{
+                "out": {{"from": "src", "path": "a.md", "to": ".tack/out.md"}}
+            }}}}"#,
+            inputs
+        ),
+    );
+    assert!(
+        error.contains("reserved"),
+        "outputs may not target `.tack/`: {error}"
+    );
+
+    let error = rejects(
+        &fixture,
+        &format!(
+            r#"{{"version": 1, "patch": {{"json": [
+                {{"file": ".tack/settings.json", "content": {{"x": 1}}}}
+            ]}}, {}, "outputs": {{}}}}"#,
+            inputs
+        ),
+    );
+    assert!(
+        error.contains("reserved"),
+        "JSON patches may not target `.tack/`: {error}"
+    );
+
+    let error = rejects(
+        &fixture,
+        r#"{"version": 1, "inputs": {"state": {"type": "local", "path": ".tack"}}, "outputs": {}}"#,
+    );
+    assert!(
+        error.contains("reserved"),
+        "local inputs may not point into `.tack/`: {error}"
     );
 }
 
@@ -322,7 +366,7 @@ fn input_references_and_shapes_are_validated() {
 
     // Unknown input references fail.
     let config = r#"{"version": 1, "inputs": {"src": {"type": "local", "path": "SRC"}},
-        "outputs": {"out": {"from": "nope", "path": "a.md", "to": ".tack/a.md"}}}"#
+        "outputs": {"out": {"from": "nope", "path": "a.md", "to": "vendor/a.md"}}}"#
         .replace("SRC", &src_path);
     let error = rejects(&fixture, &config);
     assert!(
@@ -398,8 +442,8 @@ fn duplicate_names_are_rejected() {
     let error = rejects(
         &fixture,
         r#"{"version": 1, "inputs": {"src": {"type": "local", "path": "SRC"}}, "outputs": {
-                "out": {"from": "src", "path": "a.md", "to": ".tack/a.md"},
-                "out": {"from": "src", "path": "b.md", "to": ".tack/b.md"}
+                "out": {"from": "src", "path": "a.md", "to": "vendor/a.md"},
+                "out": {"from": "src", "path": "b.md", "to": "vendor/b.md"}
             }}"#
         .replace("SRC", &src_path)
         .as_str(),
@@ -416,13 +460,13 @@ fn duplicate_names_are_rejected() {
             .as_str(),
     );
     fixture.expect_ok(common::update(None));
-    let lock = fixture.read("tack.lock").unwrap();
+    let lock = fixture.read(".tack/tack.lock").unwrap();
     let duplicated = lock.replacen(
         r#""inputs": {"#,
         r#""inputs": {"dup": {"type": "local", "path": "."}, "#,
         1,
     );
-    fixture.write("tack.lock", &duplicated);
+    fixture.write(".tack/tack.lock", &duplicated);
     let error = fixture.expect_err(Command::Validate);
     assert!(
         error.contains("duplicate key") || error.contains("invalid lock file"),
@@ -448,7 +492,7 @@ fn non_markdown_file_outputs_reject_markdown_patches_at_runtime() {
     "out": {{
       "from": "src",
       "path": "data.txt",
-      "to": ".tack/data.txt",
+      "to": "vendor/data.txt",
       "patch": {{"markdown": {{"entryFile": "x.md", "frontmatter": {{"title": "T"}}}}}}
     }}
   }}

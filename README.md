@@ -13,7 +13,7 @@ reconciled contract:
 
 - **Provenance** — every input is locked to an exact state: a SHA-256
   tree hash for directories, a full commit for Git, recorded in
-  `tack.lock`.
+  `.tack/tack.lock`.
 - **Safe reconciliation** — `sync` writes exactly the planned bytes,
   refuses to clobber hand edits, and never deletes files you added
   locally; `check` previews the same plan without writing anything.
@@ -58,10 +58,10 @@ working directory holding `tack.json`. Set up once, then pin, preview,
 apply:
 
 ```text
-tack init    write a starter tack.json (once)
-tack update  resolve inputs, pin them in tack.lock
+tack init    write a starter tack.json and .tack/.gitignore (once)
+tack update  resolve inputs, pin them in .tack/tack.lock
 tack check   preview pending changes; exits 1 when anything is pending
-tack sync    apply them and record tack.manifest
+tack sync    apply them and record .tack/tack.manifest
 ```
 
 The rest is read-only inspection:
@@ -72,11 +72,14 @@ The rest is read-only inspection:
 | `tack show [--rendered] OUTPUT` | an output's source, or its patched form |
 | `tack status` | lock, manifest, and output health at a glance |
 | `tack validate` | configuration and state consistency |
+| `tack cache ls` | active Git inputs, cache health, and orphan repositories |
+| `tack cache show INPUT` | detailed cache state for one Git input |
+| `tack cache path INPUT` | the project-local repository path for a Git input |
 
-Two commands leave the project untouched: `tack fetch [INPUT]` fills the
-Git cache (the only other networked command), and `tack render --out DIR`
-writes the rendered tree elsewhere — Markdown patches included, JSON
-patches excluded.
+`tack update` and `tack fetch [INPUT]` are the only networked commands.
+`fetch` requires a fresh lock and fills the project cache without changing
+either state file. `tack render --out DIR` writes the rendered tree elsewhere —
+Markdown patches included, JSON patches excluded.
 
 Day to day:
 
@@ -144,12 +147,16 @@ no empty, `.`, or `..` components). One symlink policy governs all of
 - Discovery inside managed directories never follows directory
   symlinks; symlinks and special files (FIFOs, sockets) found there are
   errors, never silent traversal targets.
-- Writes are atomic per file (a sibling temporary file is renamed into
-  place) and re-check path components immediately before the rename.
+- Writes are atomic per file (a temporary file is renamed into place) and
+  re-check path components immediately before the rename.
   Cleanup never removes files through — or removes — a symlink, and
   pruned directories are re-verified as real directories first.
-- `tack.manifest` paths are validated at load time, so a hand-edited
+- `.tack/tack.manifest` paths are validated at load time, so a hand-edited
   manifest cannot steer deletions outside the project.
+- `.tack/` is tool-owned and reserved. Outputs, JSON patch targets, local
+  inputs, and `render --out` destinations may not overlap it, and
+  `sync --force` never removes it. State and cache paths reject symlinked
+  components.
 
 Supported filesystem assumptions: local filesystems with POSIX
 semantics (Linux, macOS). Path-replacement races between the component
@@ -175,7 +182,7 @@ require a local attacker racing your `sync`.
     "guide": {
       "from": "upstream",
       "path": "docs/guide.md",
-      "to": ".tack/guide.md",
+      "to": "vendor/guide.md",
       "patch": { "markdown": { "frontmatter": { "title": "Project guide" } } }
     }
   }
@@ -224,22 +231,82 @@ overwritten. Merge semantics, in full:
 - **Changed targets are pretty-printed**, so a patched file's bytes are
   rewritten even when the merge only touches one key.
 - Targets are never recorded in `tack.manifest`, never deleted, and may
-  not overlap outputs or state files. Repeated `sync`s are idempotent
-  and byte-stable.
+  not overlap outputs, state files, or the reserved `.tack/` tree. Repeated
+  `sync`s are idempotent and byte-stable.
 
-## State files
+## Project state and cache
 
-- `tack.lock` — resolved inputs; written only by `tack update`.
-- `tack.manifest` — owned outputs after Markdown patching; written only by
-  `tack sync`. `tack fetch` changes neither file.
+All generated state lives in a tool-owned `.tack/` directory at the project
+root:
 
-State-changing commands hold an advisory guard — one `update` or `sync`
-per project at a time, and one fetch per cached repository — so
-concurrent `tack` processes queue instead of interleaving writes. The
-guard files are named `tack-guard-*`, live in the system temporary
-directory, and release automatically when a process exits. Atomic writes
-use a sibling temporary file named `.{name}.tack-tmp-<pid>` before the
-rename into place.
+```text
+project/
+├── tack.json
+└── .tack/
+    ├── .gitignore
+    ├── tack.lock
+    ├── tack.manifest
+    └── cache/
+        └── <sha256(url)>.git/
+```
+
+- `.tack/tack.lock` — resolved inputs; written only by `tack update`.
+- `.tack/tack.manifest` — owned outputs after Markdown patching; written only
+  by `tack sync`. `tack fetch` changes neither state file.
+- `.tack/cache/<sha256(url)>.git/` — one bare Git repository per exact URL,
+  with no working tree, URL sidecar, or required `remote.origin.url`.
+- `.tack/.gitignore` — created by `tack init` with `/cache/` and
+  `/.*.tack-tmp-*`, so cached objects and atomic-write temporaries stay out of
+  Git while the lock and manifest remain trackable. Existing user edits to
+  this file are preserved.
+
+`tack init` creates only `tack.json` and `.tack/.gitignore`. The lock,
+manifest, and cache are created lazily. There is no global cache root:
+`TACK_CACHE_DIR`, `XDG_CACHE_HOME`, and home-directory cache behavior have
+been removed. Every command derives cache paths from the project root.
+
+The cache belongs to the checkout. Renaming the project moves it, a
+filesystem copy receives an independent copy, and a Git clone or worktree
+starts without a cache and fetches normally. One project can never prune
+another project's objects.
+
+### Cache maintenance
+
+```text
+tack cache gc
+tack cache prune --dry-run
+tack cache prune --apply
+```
+
+`update` reconciles the complete new lock after saving it: new locked commits
+are pinned under `refs/tack/<rev>`, stale refs are deleted transactionally,
+repositories for removed URLs are deleted, and `git gc --auto` runs. Automatic
+GC is threshold-based, so unreachable packs may remain until Git's thresholds
+are met; `tack cache prune --apply` is the immediate reclamation path. A crash
+may leave extra cache data, but the new lock's objects are fetched before the
+lock is saved and pinned before stale data is removed.
+
+`cache gc` runs Git object GC only and never deletes refs. It requires a
+fresh lock and refuses to run if an active locked commit is unpinned.
+`cache ls`, `cache show`, and `cache prune` also require a fresh lock.
+`cache prune` reports stale refs and orphan repositories by hash, size, and
+refs; it mutates only with `--apply`, repairs missing active pins first, then
+runs `git gc --prune=now`. Inspection reports
+`healthy`, `missing`, `commit-missing`, `unpinned`, `tree-mismatch`, or
+`invalid` for each active Git input.
+
+State-changing commands hold an advisory guard — one `update`, `sync`,
+`fetch`, or cache-maintenance operation per project at a time, plus one guard
+per project cache repository. The guard files are named `tack-guard-*`, live
+in the system temporary directory, and release automatically when a process
+exits. Cache-reading commands take a shared project guard, so they coexist
+with other readers but wait for update, fetch, sync, or destructive cache
+maintenance. Project-owned writes stage temporaries as
+`.tack/.write.tack-tmp-*`;
+state files use a sibling `.{name}.tack-tmp-<pid>-<serial>`. Both are covered by
+`.tack/.gitignore` and renamed into place atomically. Cross-filesystem
+destinations fall back to a sibling temporary, which project-root local
+snapshots exclude by its precise numeric temporary name.
 
 ## Inputs
 
@@ -247,23 +314,23 @@ rename into place.
   resolve from the project root. Every local input is locked with a
   deterministic SHA-256 tree hash over sorted relative paths, file bytes,
   and executable bits; empty directories are ignored and symlinks are
-  rejected. When a local input covers the project root, the tool's own
-  writes (state files, output destinations, JSON patch targets) are
+  rejected. When a local input covers the project root, the entire `.tack/`
+  tree, configuration, output destinations, and JSON patch targets are
   excluded from the snapshot so the lock stays stable across `sync`.
 - **Git inputs** use system Git: `ref` or `rev` resolves to a full
-  commit, which is shallow-fetched (`--depth 1`) into a bare repository
-  cache outside the project (`$TACK_CACHE_DIR`, else
-  `$XDG_CACHE_HOME/tack`, else `$HOME/.cache/tack`; a temporary
-  `tack-cache` directory is the fallback when no cache location can be
-  determined), and read through `git ls-tree` and `git cat-file` without
-  a checkout. Any URL system Git understands is accepted: `https://`,
-  `ssh://`, scp-style `user@host:path`, and local paths. SSH runs in batch
-  mode by default (`ssh -oBatchMode=yes` unless `GIT_SSH_COMMAND` is set),
-  so keys must be non-interactive and host keys pre-trusted. Every fetched
-  commit is pinned under `refs/tack/<rev>` in the cache, so garbage
-  collection can never prune a locked input. The locked commit and tree
-  identity are verified before every read. Symlinks and submodules are
-  rejected.
+  commit, which is shallow-fetched (`--depth 1`) into a bare repository at
+  `.tack/cache/<sha256(url)>.git` and read through `git ls-tree` and
+  `git cat-file --batch` without a checkout. Any URL system Git understands is
+  accepted: `https://`, `ssh://`, scp-style `user@host:path`, and local paths.
+  SSH runs in batch mode by default (`ssh -oBatchMode=yes` unless
+  `GIT_SSH_COMMAND` is set), so keys must be non-interactive and host keys
+  pre-trusted. Every fetched commit is pinned under `refs/tack/<rev>` in the
+  cache, so garbage collection can never prune a locked input. The locked
+  commit and tree identity are verified before every read, and snapshots are
+  shared by `(url, rev, tree)` across input names. Cache Git processes ignore
+  object-store/repository-location environment overrides, disable hooks, and
+  reject alternates, `commondir`, symlinks, and special files. Symlinks and
+  submodules in input trees are rejected.
 
 ## Platform support
 
@@ -282,10 +349,11 @@ cargo test
 
 The default test suite uses temporary directories and local Git
 repositories only; it never touches the network. It includes adversarial
-filesystem tests (`tests/filesystem_safety.rs`) and failure-injection
-recovery tests (`tests/sync_recovery.rs`). On top of it, ignored network
-smoke tests use the published repository as its own Git input and can
-be run explicitly:
+filesystem tests (`tests/filesystem_safety.rs`), project-cache ownership and
+maintenance tests (`tests/project_cache.rs`), review hardening tests
+(`tests/review_fixes.rs`), and failure-injection recovery tests
+(`tests/sync_recovery.rs`). On top of it, ignored network smoke tests use
+the published repository as its own Git input and can be run explicitly:
 
 ```bash
 cargo test --test network_smoke -- --ignored

@@ -631,7 +631,7 @@ mod tests {
 
     fn file(bytes: usize, executable: bool) -> SnapshotFile {
         SnapshotFile {
-            bytes: vec![0; bytes],
+            bytes: std::sync::Arc::new(vec![0; bytes]),
             executable,
         }
     }
@@ -659,7 +659,7 @@ mod tests {
         let files: Vec<FileReport> = actions
             .iter()
             .map(|action| FileReport {
-                dest: ".tack/guide.md".to_string(),
+                dest: "vendor/guide.md".to_string(),
                 planned: None,
                 action: action.clone(),
             })
@@ -667,7 +667,7 @@ mod tests {
         let mut report = Report {
             outputs: vec![OutputReport {
                 name: "guide".to_string(),
-                to: ".tack/guide.md".to_string(),
+                to: "vendor/guide.md".to_string(),
                 is_file_output: true,
                 files,
             }],
@@ -676,9 +676,9 @@ mod tests {
         if orphan {
             report.orphans.push(OrphanReport {
                 name: "old".to_string(),
-                path: ".tack/old".to_string(),
+                path: "vendor/old".to_string(),
                 files: vec![FileReport {
-                    dest: ".tack/old/a.md".to_string(),
+                    dest: "vendor/old/a.md".to_string(),
                     planned: None,
                     action: Action::Remove {
                         reason: "dropped output",
@@ -713,8 +713,8 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "PENDING  .tack/guide.md     new file\n\
-             REMOVE   .tack/old/         dropped output `old` · 1 file(s)\n\
+            "PENDING  vendor/guide.md    new file\n\
+             REMOVE   vendor/old/        dropped output `old` · 1 file(s)\n\
              JSON     cfg/settings.json  will create\n\
              \n\
              1 pending · 1 orphan(s) · 1 JSON change(s) — run `tack sync`\n"
@@ -726,16 +726,16 @@ mod tests {
         let mut report = report_with(vec![Action::Clean], false, false);
         let output = &mut report.outputs[0];
         output.is_file_output = false;
-        output.to = ".tack/templates".to_string();
+        output.to = "vendor/templates".to_string();
         output.files.push(FileReport {
-            dest: ".tack/templates/gone.md".to_string(),
+            dest: "vendor/templates/gone.md".to_string(),
             planned: None,
             action: Action::Remove {
                 reason: "removed upstream",
             },
         });
         output.files.push(FileReport {
-            dest: ".tack/templates/notes.txt".to_string(),
+            dest: "vendor/templates/notes.txt".to_string(),
             planned: None,
             action: Action::Local {
                 reason: "locally added inside a managed directory output",
@@ -744,9 +744,9 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "REMOVE   .tack/templates/  1 file(s) removed upstream\n\
-             LOCAL    .tack/templates/  1 locally added file(s) kept · `tack sync --force` removes them\n\
-             CLEAN                      1 file(s) up to date\n\
+            "REMOVE   vendor/templates/  1 file(s) removed upstream\n\
+             LOCAL    vendor/templates/  1 locally added file(s) kept · `tack sync --force` removes them\n\
+             CLEAN                       1 file(s) up to date\n\
              \n\
              1 locally added file(s) kept — run `tack sync`\n"
         );
@@ -783,7 +783,7 @@ mod tests {
         let rendered = render_check(&report, &Palette::plain());
         assert_eq!(
             rendered,
-            "CONFLICT .tack/guide.md  managed file was hand-edited\n\
+            "CONFLICT vendor/guide.md  managed file was hand-edited\n\
              \n\
              1 conflict(s) — resolve, then `tack sync`, or `tack sync --force`\n"
         );
@@ -882,19 +882,19 @@ mod tests {
     fn conflicts_align_the_reason_column() {
         let rendered = render_conflicts(&[
             (
-                ".tack/guide.md".to_string(),
+                "vendor/guide.md".to_string(),
                 "managed file was hand-edited".to_string(),
             ),
             (
-                ".tack/old/notes.md".to_string(),
+                "vendor/old/notes.md".to_string(),
                 "hand-edited while source also changed".to_string(),
             ),
         ]);
         let expected = concat!(
             "refusing to overwrite hand edits without --force\n",
             "\n",
-            "  .tack/guide.md      managed file was hand-edited\n",
-            "  .tack/old/notes.md  hand-edited while source also changed\n",
+            "  vendor/guide.md      managed file was hand-edited\n",
+            "  vendor/old/notes.md  hand-edited while source also changed\n",
             "\n",
             "resolve the edits, or run: tack sync --force",
         );

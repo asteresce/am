@@ -1,7 +1,7 @@
-//! Typed model of `tack.manifest`.
+//! Typed model of `.tack/tack.manifest`.
 //!
 //! Records owned outputs after Markdown patching. `sync` changes only
-//! `tack.manifest`. JSON patch targets are never recorded here and never
+//! `.tack/tack.manifest`. JSON patch targets are never recorded here and never
 //! deleted.
 
 use anyhow::{Context as _, Result, ensure};
@@ -37,12 +37,12 @@ pub struct ManifestFile {
     pub executable: bool,
 }
 
-/// The name of the manifest file at the project root.
+/// The name of the manifest file inside `.tack/`.
 pub const MANIFEST_FILE: &str = "tack.manifest";
 
 /// Path of the manifest file inside a project root.
 pub fn manifest_path(root: &Path) -> std::path::PathBuf {
-    root.join(MANIFEST_FILE)
+    crate::paths::tack_dir(root).join(MANIFEST_FILE)
 }
 
 /// Load the manifest, returning `None` when it does not exist.
@@ -51,7 +51,11 @@ pub fn manifest_path(root: &Path) -> std::path::PathBuf {
 /// the manifest drives removals, so a hand-edited manifest with an
 /// escaping path is rejected instead of ever being followed.
 pub fn load(root: &Path) -> Result<Option<Manifest>> {
+    if !crate::fsx::real_dir_optional(root, crate::paths::TACK_DIR, "state directory")? {
+        return Ok(None);
+    }
     let path = manifest_path(root);
+    crate::fsx::refuse_symlinks(root, crate::paths::MANIFEST_PATH, "manifest", true)?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -77,8 +81,12 @@ pub fn load(root: &Path) -> Result<Option<Manifest>> {
         names.push(&entry.output);
         validate_rel(&entry.path, "manifest output path")
             .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+        crate::paths::ensure_not_reserved(&entry.path, "manifest output path")
+            .with_context(|| format!("invalid manifest `{}`", path.display()))?;
         for file in &entry.files {
             validate_rel(&file.path, "manifest file path")
+                .with_context(|| format!("invalid manifest `{}`", path.display()))?;
+            crate::paths::ensure_not_reserved(&file.path, "manifest file path")
                 .with_context(|| format!("invalid manifest `{}`", path.display()))?;
         }
     }
@@ -87,8 +95,14 @@ pub fn load(root: &Path) -> Result<Option<Manifest>> {
 
 /// Write the manifest atomically.
 pub fn save(root: &Path, manifest: &Manifest) -> Result<()> {
+    crate::fsx::ensure_real_dir(root, crate::paths::TACK_DIR, "state directory")?;
     let mut json = serde_json::to_string_pretty(manifest)
         .with_context(|| "failed to serialize tack.manifest")?;
     json.push('\n');
-    crate::fsx::write_atomic_under(root, MANIFEST_FILE, "manifest", json.as_bytes(), false)
+    crate::fsx::write_atomic_state_under(
+        root,
+        crate::paths::MANIFEST_PATH,
+        "manifest",
+        json.as_bytes(),
+    )
 }
